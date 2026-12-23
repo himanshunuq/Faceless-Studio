@@ -1,6 +1,8 @@
 from dataclasses import dataclass
+import os
 from pathlib import Path
-from typing import Any
+import subprocess
+from typing import Any, Literal
 
 from app.config import settings
 
@@ -40,12 +42,77 @@ class BrowserManager:
         ).resolve()
         self.headless = settings.browser_headless if headless is None else headless
 
-    def is_profile_locked(self) -> bool:
-        """Check whether another Chrome process holds the profile lock."""
-        if _active_manual_session is not None:
+    def _is_pid_alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
             return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    def _has_active_chrome_process(self) -> bool:
+        """Check whether any running Chrome process has this exact profile_dir in its args."""
+        target = str(self.profile_dir)
+        try:
+            proc = subprocess.run(
+                ["ps", "-axo", "pid,command"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            for line in proc.stdout.splitlines():
+                if target in line and ("Google Chrome" in line or "chrome" in line.lower()):
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _extract_singleton_pid(self) -> int | None:
         singleton_lock = self.profile_dir / "SingletonLock"
-        return singleton_lock.exists() or singleton_lock.is_symlink()
+        if not (singleton_lock.exists() or singleton_lock.is_symlink()):
+            return None
+        try:
+            target = os.readlink(singleton_lock) if singleton_lock.is_symlink() else singleton_lock.read_text().strip()
+            pid_part = target.rsplit("-", 1)[-1]
+            return int(pid_part) if pid_part.isdigit() else None
+        except Exception:
+            return None
+
+    def get_profile_lock_state(self) -> Literal["none", "stale", "active"]:
+        """Distinguish between no lock, stale Singleton symlinks, and an active browser lock."""
+        if _active_manual_session is not None:
+            return "active"
+
+        has_any_singleton = any(
+            (self.profile_dir / name).exists() or (self.profile_dir / name).is_symlink()
+            for name in ("SingletonLock", "SingletonSocket", "SingletonCookie")
+        )
+        if not has_any_singleton:
+            return "active" if self._has_active_chrome_process() else "none"
+
+        pid = self._extract_singleton_pid()
+        if pid is not None and self._is_pid_alive(pid):
+            return "active"
+        if self._has_active_chrome_process():
+            return "active"
+        return "stale"
+
+    def recover_stale_lock(self) -> bool:
+        """Safely remove stale Singleton symlinks ONLY when no active process owns the profile."""
+        if self.get_profile_lock_state() != "stale":
+            return False
+        removed = False
+        for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            p = self.profile_dir / name
+            if p.is_symlink() or p.exists():
+                p.unlink()
+                removed = True
+        return removed
+
+    def is_profile_locked(self) -> bool:
+        """Return True only when an active browser/session owns the profile."""
+        return self.get_profile_lock_state() == "active"
 
     async def connect(self, fallback_to_profile: bool = True) -> BrowserSession:
         try:
@@ -78,12 +145,15 @@ class BrowserManager:
                     ) from exc
 
         # 2. Fallback: Dedicated isolated persistent Chrome automation profile
-        if self.is_profile_locked():
+        lock_state = self.get_profile_lock_state()
+        if lock_state == "active":
             await pw.stop()
             raise BrowserConnectionError(
                 f"Automation Chrome profile at '{self.profile_dir}' is already open in another session. "
                 "Close the manual login window (or call /api/browser/meta-ai/login-session/close) first."
             )
+        if lock_state == "stale":
+            self.recover_stale_lock()
 
         if not Path(self.executable_path).is_file():
             await pw.stop()

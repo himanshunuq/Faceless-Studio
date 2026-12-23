@@ -1235,13 +1235,15 @@ def test_browser_manager_and_meta_ai_connection_mocked(tmp_path: Path, monkeypat
 
 def test_manual_login_profile_lock_and_endpoints(tmp_path: Path, monkeypatch) -> None:
     import asyncio
+    import os
     import pytest
     import app.services.image_generation.browser_manager as bm
 
-    # 1. SingletonLock prevents concurrent Chrome processes on the same profile
     profile_dir = tmp_path / "chrome_profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
-    (profile_dir / "SingletonLock").write_text("12345")
+    # Preserve unrelated profile data
+    cookies_file = profile_dir / "Cookies"
+    cookies_file.write_text("session-data")
 
     mgr = bm.BrowserManager(
         cdp_url="",
@@ -1249,11 +1251,37 @@ def test_manual_login_profile_lock_and_endpoints(tmp_path: Path, monkeypatch) ->
         profile_dir=str(profile_dir),
         headless=False,
     )
+
+    # 1. No lock
+    assert mgr.get_profile_lock_state() == "none"
+    assert mgr.is_profile_locked() is False
+    assert mgr.recover_stale_lock() is False
+
+    # 2. Stale lock (dead PID + symlinks) -> recovered safely, Cookies preserved
+    (profile_dir / "SingletonLock").symlink_to("MacBook.local-999999")
+    (profile_dir / "SingletonSocket").symlink_to("/tmp/fake.sock")
+    (profile_dir / "SingletonCookie").symlink_to("123456")
+    monkeypatch.setattr(mgr, "_has_active_chrome_process", lambda: False)
+
+    assert mgr.get_profile_lock_state() == "stale"
+    assert mgr.is_profile_locked() is False
+    assert mgr.recover_stale_lock() is True
+    assert not (profile_dir / "SingletonLock").is_symlink()
+    assert not (profile_dir / "SingletonSocket").is_symlink()
+    assert not (profile_dir / "SingletonCookie").is_symlink()
+    assert cookies_file.read_text() == "session-data"
+    assert mgr.get_profile_lock_state() == "none"
+
+    # 3. Active lock (live PID) -> never removed, connect() raises BrowserConnectionError
+    (profile_dir / "SingletonLock").symlink_to(f"MacBook.local-{os.getpid()}")
+    assert mgr.get_profile_lock_state() == "active"
     assert mgr.is_profile_locked() is True
+    assert mgr.recover_stale_lock() is False
+    assert (profile_dir / "SingletonLock").is_symlink()
     with pytest.raises(bm.BrowserConnectionError, match="already open in another session"):
         asyncio.run(mgr.connect(fallback_to_profile=True))
 
-    # 2. API endpoints: open -> 409 when locked, status & close work cleanly
+    # 4. API endpoints: open -> 409 when locked, status & close work cleanly
     client = _make_test_client(tmp_path)
 
     async def mock_open(target_url: str = "https://www.meta.ai/"):
