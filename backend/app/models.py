@@ -27,6 +27,7 @@ class Project(Base):
     hashtags: Mapped[str] = mapped_column(Text, default="", nullable=False)
     tags: Mapped[str] = mapped_column(Text, default="", nullable=False)
     story_handoff_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    qc_report_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     target_resolution: Mapped[str] = mapped_column(String(20), default="1080x1920", nullable=False)
     target_fps: Mapped[int] = mapped_column(Integer, default=30, nullable=False)

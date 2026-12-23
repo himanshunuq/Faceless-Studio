@@ -73,6 +73,7 @@ class ProjectRead(BaseModel):
     hashtags: str
     tags: str
     story_handoff_json: str = ""
+    qc_report_json: str = ""
     notes: str
     target_resolution: str
     target_fps: int
@@ -220,10 +221,37 @@ class StoryboardGenerationRequest(BaseModel):
     use_legacy_if_no_handoff: bool = True
 
 
+class QcCategoryScore(BaseModel):
+    category: str
+    score: int
+    max_score: int
+    notes: str
+
+
+class QcCorrectionRecommendation(BaseModel):
+    scene_index: int | None = None
+    problem: str
+    reason: str
+    suggested_correction: str
+    regeneration_recommended: bool = True
+
+
+class FinalQcReport(BaseModel):
+    qc_status: str  # PASS | FAIL
+    overall_score: int
+    category_scores: list[QcCategoryScore]
+    critical_errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    correction_recommendations: list[QcCorrectionRecommendation] = Field(default_factory=list)
+    timing_drift_seconds: int = 0
+    source: str = "deterministic"
+
+
 class StoryboardGenerationResponse(BaseModel):
     provider_used: str
     manual_prompt: str
     scenes: list[SceneRead]
+    qc_report: FinalQcReport | None = None
 
 
 class ProviderStatusResponse(BaseModel):

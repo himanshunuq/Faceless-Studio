@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Plus, Save, Sparkles, Upload, UserCheck } from "lucide-react";
 import { api } from "../api/client";
-import type { CharacterProfile, Project, Scene } from "../types/studio";
+import type { CharacterProfile, FinalQcReport, Project, Scene } from "../types/studio";
 
 interface StoryboardStudioProps {
   project: Project | null;
@@ -156,6 +156,79 @@ export function StoryboardStudio({
           {errorMessage}
         </div>
       )}
+
+      {(() => {
+        if (!project.qc_report_json) return null;
+        try {
+          const qc = JSON.parse(project.qc_report_json) as FinalQcReport;
+          return (
+            <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-sm font-semibold text-white">
+                    Agent 6 — Final Quality Gate
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      qc.qc_status === "PASS"
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-red-500/15 text-red-300"
+                    }`}
+                  >
+                    {qc.qc_status} • {qc.overall_score}/100
+                  </span>
+                </div>
+                <span className="text-xs text-slate-400">
+                  Timing drift: {qc.timing_drift_seconds >= 0 ? `+${qc.timing_drift_seconds}` : qc.timing_drift_seconds}s
+                </span>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {qc.category_scores.map((cat) => (
+                  <div
+                    key={cat.category}
+                    className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between font-medium text-slate-200">
+                      <span>{cat.category}</span>
+                      <span className="text-indigo-300">
+                        {cat.score}/{cat.max_score}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {qc.critical_errors.length > 0 && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                  <div className="font-semibold">Critical Errors:</div>
+                  <ul className="mt-1 list-disc pl-4">
+                    {qc.critical_errors.map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {qc.correction_recommendations.length > 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <div className="font-semibold">Recommended Corrections:</div>
+                  <ul className="mt-1 space-y-1">
+                    {qc.correction_recommendations.map((rec, i) => (
+                      <li key={i}>
+                        {rec.scene_index ? `Scene #${rec.scene_index}: ` : ""}
+                        <span className="font-medium">{rec.problem}</span> — {rec.suggested_correction}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          );
+        } catch {
+          return null;
+        }
+      })()}
 
       <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="grid gap-4 md:grid-cols-4">

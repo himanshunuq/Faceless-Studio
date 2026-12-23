@@ -30,6 +30,7 @@ export interface Project {
   hashtags: string;
   tags: string;
   story_handoff_json: string;
+  qc_report_json: string;
   notes: string;
   target_resolution: string;
   target_fps: number;
@@ -152,6 +153,33 @@ export interface IntegrationCapability {
   configured: boolean;
   notes: string;
 }
+
+export interface QcCategoryScore {
+  category: string;
+  score: number;
+  max_score: number;
+  notes: string;
+}
+
+export interface QcCorrectionRecommendation {
+  scene_index: number | null;
+  problem: string;
+  reason: string;
+  suggested_correction: string;
+  regeneration_recommended: boolean;
+}
+
+export interface FinalQcReport {
+  qc_status: "PASS" | "FAIL";
+  overall_score: number;
+  category_scores: QcCategoryScore[];
+  critical_errors: string[];
+  warnings: string[];
+  correction_recommendations: QcCorrectionRecommendation[];
+  timing_drift_seconds: number;
+  source: string;
+}
+
 
 
 

@@ -27,6 +27,7 @@ from app.services.providers.text_providers import (
     fallback_structured_storyboard,
     fallback_topic_ideas,
 )
+from app.services.agents.qc_agent import FinalQualityControlAgent
 from app.services.qa_checker import run_project_qa
 
 logger = logging.getLogger(__name__)
@@ -821,7 +822,7 @@ class AnimationPromptAgent:
         return enriched, source
 
 
-class QualityControlAgent:
+class QualityControlAgent(FinalQualityControlAgent):
     name = "quality_control_agent"
 
     def run_deterministic_qa(

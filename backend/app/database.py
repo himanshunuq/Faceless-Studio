@@ -31,6 +31,7 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
         "projects": [
             ("tags", "TEXT NOT NULL DEFAULT ''"),
             ("story_handoff_json", "TEXT NOT NULL DEFAULT ''"),
+            ("qc_report_json", "TEXT NOT NULL DEFAULT ''"),
         ],
         "scenes": [
             ("dialogues_json", "TEXT NOT NULL DEFAULT '[]'"),

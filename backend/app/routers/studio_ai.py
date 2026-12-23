@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import CharacterProfile, Project, Scene
 from app.schemas import (
+    FinalQcReport,
     ProviderStatusResponse,
     SceneRead,
     ScriptGenerationRequest,
@@ -23,6 +24,7 @@ from app.schemas import (
 from app.services.agents import (
     AnimationPromptAgent,
     ContentScriptAgent,
+    FinalQualityControlAgent,
     ImagePromptAgent,
     ResearchAgent,
     ScenePlanningAgent,
@@ -183,9 +185,12 @@ async def generate_project_storyboard(
         scene_dicts, anim_used = await AnimationPromptAgent().enrich_storyboard(
             scene_dicts, handoff_model
         )
+        qc_report = FinalQualityControlAgent().evaluate(scene_dicts, handoff_model)
+        project.qc_report_json = qc_report.model_dump_json()
         if used == "gemini" and img_used == "gemini" and anim_used == "gemini":
-            used = "gemini (Agent 3 + Agent 4 + Agent 5)"
+            used = "gemini (Agent 3 + Agent 4 + Agent 5 + Agent 6 QC)"
     else:
+        qc_report = None
         if not payload.use_legacy_if_no_handoff:
             raise HTTPException(
                 status_code=400,
@@ -243,4 +248,15 @@ async def generate_project_storyboard(
         provider_used=used,
         manual_prompt=manual_prompt,
         scenes=[SceneRead.model_validate(s) for s in created_scenes],
+        qc_report=qc_report,
     )
+
+
+@router.get("/projects/{project_id}/qc-report", response_model=FinalQcReport | None)
+def get_project_qc_report(project_id: int, db: Session = Depends(get_db)) -> FinalQcReport | None:
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not project.qc_report_json:
+        return None
+    return FinalQcReport.model_validate_json(project.qc_report_json)

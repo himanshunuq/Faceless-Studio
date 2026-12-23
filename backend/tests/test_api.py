@@ -883,6 +883,112 @@ def test_agent5_animation_prompt_continuity_and_validation(monkeypatch) -> None:
         asyncio.run(AnimationPromptAgent().enrich_storyboard(bad, handoff))
 
 
+def test_agent6_final_quality_control_agent(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from app.services.agents import (
+        AnimationPromptAgent,
+        FinalQualityControlAgent,
+        ImagePromptAgent,
+        ScenePlanningAgent,
+    )
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    fb = fallback_story_script_payload(
+        "लालची कौवा और सुनहरे अंडे का सच",
+        "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "सस्पेंस और लालच का परिणाम",
+        "hi",
+        38,
+    )
+    handoff = fb["handoff"]
+
+    async def mock_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_none)
+    scenes, _, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    scenes, _ = asyncio.run(ImagePromptAgent().enrich_storyboard(scenes, handoff))
+    scenes, _ = asyncio.run(AnimationPromptAgent().enrich_storyboard(scenes, handoff))
+
+    qc = FinalQualityControlAgent()
+
+    # 1. Valid 6-phase pipeline -> PASS 100/100
+    ok_report = qc.evaluate(scenes, handoff)
+    assert ok_report.qc_status == "PASS"
+    assert ok_report.overall_score == 100
+    assert ok_report.critical_errors == []
+
+    # 2. Missing phase -> FAIL
+    missing_phase = [dict(s) for s in scenes[:-1]]
+    r_miss = qc.evaluate(missing_phase, handoff)
+    assert r_miss.qc_status == "FAIL"
+    assert any("Six-phase sequence invalid" in e for e in r_miss.critical_errors)
+
+    # 3. Invalid character ID -> FAIL
+    bad_char = [dict(s) for s in scenes]
+    bad_char[0]["character_ids"] = ["ghost_char"]
+    r_char = qc.evaluate(bad_char, handoff)
+    assert r_char.qc_status == "FAIL"
+    assert any("undefined character_id" in e for e in r_char.critical_errors)
+
+    # 4. Invalid object ID -> FAIL
+    bad_obj = [dict(s) for s in scenes]
+    bad_obj[0]["object_ids"] = ["fake_obj"]
+    r_obj = qc.evaluate(bad_obj, handoff)
+    assert r_obj.qc_status == "FAIL"
+    assert any("undefined object_id" in e for e in r_obj.critical_errors)
+
+    # 5. Character continuity violation (absent character injected) -> FAIL
+    abs_char = [dict(s) for s in scenes]
+    abs_char[2]["image_prompt"] = "Characters: टुनटुन, कालू कौवा. " + abs_char[2]["image_prompt"]
+    r_abs_c = qc.evaluate(abs_char, handoff)
+    assert r_abs_c.qc_status == "FAIL"
+    assert any("absent character" in e for e in r_abs_c.critical_errors)
+
+    # 6. Object continuity violation (empty nest includes golden_fruit) -> FAIL
+    abs_obj = [dict(s) for s in scenes]
+    abs_obj[3]["object_ids"] = ["golden_fruit"]
+    r_abs_o = qc.evaluate(abs_obj, handoff)
+    assert r_abs_o.qc_status == "FAIL"
+
+    # 7. Image/animation contradiction (wings stuck vs fruit stuck in beak/mouth) -> FAIL + recommendation
+    contra = [dict(s) for s in scenes]
+    contra[5]["video_prompt"] = "Duration: 7 seconds. Kalu sits with the fruit stuck in his mouth while TunTun laughs."
+    r_contra = qc.evaluate(contra, handoff)
+    assert r_contra.qc_status == "FAIL"
+    assert r_contra.overall_score > 70  # Critical failure overrides high score!
+    assert any("wings vs. beak" in rec.problem for rec in r_contra.correction_recommendations)
+
+    # 8 & 9. Missing duration & duration mismatch -> FAIL
+    bad_dur = [dict(s) for s in scenes]
+    bad_dur[0]["duration_seconds"] = 0
+    r_dur = qc.evaluate(bad_dur, handoff)
+    assert r_dur.qc_status == "FAIL"
+    assert r_dur.timing_drift_seconds != 0
+
+    # 10. Missing start/end poses -> warning
+    no_pose = [dict(s) for s in scenes]
+    no_pose[0]["start_pose"] = ""
+    r_pose = qc.evaluate(no_pose, handoff)
+    assert any("start_pose" in w for w in r_pose.warnings)
+
+    # 11. API persistence & legacy compatibility
+    client = _make_test_client(tmp_path)
+    legacy_proj = client.post(
+        "/api/projects",
+        json={"title": "Legacy", "topic": "Charger", "language": "hi"},
+    ).json()
+    assert client.get(f"/api/ai/projects/{legacy_proj['id']}/qc-report").json() is None
+    leg_sb = client.post(
+        f"/api/ai/projects/{legacy_proj['id']}/generate-storyboard",
+        json={"scene_count": 6},
+    )
+    assert leg_sb.status_code == 200
+    assert leg_sb.json()["qc_report"] is None
+
+
+
 
 
 
