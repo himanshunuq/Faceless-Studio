@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     ai_text_provider: str = "none"
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-flash-lite-latest"
+    gemini_timeout_seconds: float = 45.0
+    gemini_max_retries: int = 2
     groq_api_key: str = ""
 
     tts_provider: str = "none"

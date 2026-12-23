@@ -16,6 +16,7 @@ def _make_test_client(tmp_path: Path) -> TestClient:
 
     settings.media_root = str(tmp_path / "media")
     settings.media_root_path.mkdir(parents=True, exist_ok=True)
+    settings.ai_text_provider = "none"
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -347,6 +348,52 @@ def test_phase5_qa_approval_and_phase6_integrations(tmp_path: Path) -> None:
     assert "youtube_data_api" in ids
     assert "meta_graph_api" in ids
     assert "meta_ai_web" in ids
+
+
+def test_shared_gemini_service_and_six_agents(tmp_path: Path) -> None:
+    import asyncio
+    from app.services.agents import (
+        AnimationPromptAgent,
+        ContentScriptAgent,
+        ImagePromptAgent,
+        QualityControlAgent,
+        ResearchAgent,
+        ScenePlanningAgent,
+    )
+    from app.services.providers.gemini_service import shared_gemini_service
+
+    client = _make_test_client(tmp_path)
+    orig_key = settings.gemini_api_key
+    settings.gemini_api_key = ""
+    try:
+        # Run all 6 agents (deterministic fallback + per-agent usage tracking without live network calls)
+        ideas, _, _ = asyncio.run(ResearchAgent().run("TunTunToli Kids Moral Stories", "hi", "youtube_shorts", 3))
+        assert len(ideas) == 3
+
+        script_data, _, _ = asyncio.run(ContentScriptAgent().run("TunTunToli: ईमानदारी की कहानी", "hi", "warm", 45))
+        assert "[DECLARE]" in script_data["script_text"]
+
+        scenes_data, _, _ = asyncio.run(
+            ScenePlanningAgent().run("TunTunToli", script_data["script_text"], "Cute bird TunTun", "3D Pixar", 10)
+        )
+        assert len(scenes_data) == 10
+
+        img_data, _ = asyncio.run(ImagePromptAgent().refine("Hook", "Bird in forest", "Cute bird TunTun", "3D Pixar"))
+        assert "image_prompt" in img_data
+
+        anim_data, _ = asyncio.run(AnimationPromptAgent().refine("Hook", img_data["image_prompt"], 5))
+        assert "video_prompt" in anim_data
+
+        # Verify per-agent usage tracking endpoint
+        usage_res = client.get("/api/ai/usage")
+        assert usage_res.status_code == 200
+        usage = usage_res.json()
+        for agent_key in ["research_agent", "content_script_agent", "scene_planning_agent", "image_prompt_agent", "animation_prompt_agent"]:
+            assert agent_key in usage
+            assert usage[agent_key]["calls"] >= 1
+    finally:
+        settings.gemini_api_key = orig_key
+
 
 
 

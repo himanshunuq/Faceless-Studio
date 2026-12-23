@@ -50,7 +50,7 @@ class GeminiTextProvider(TextGenerationProvider):
     async def generate_text(self, prompt: str) -> str:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.5-flash:generateContent?key={settings.gemini_api_key}"
+            f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
         )
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
         async with httpx.AsyncClient(timeout=45.0) as client:

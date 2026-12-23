@@ -16,6 +16,7 @@ from app.schemas import (
     TopicResearchRequest,
     TopicResearchResponse,
 )
+from app.services.providers.gemini_service import shared_gemini_service
 from app.services.providers.text_providers import (
     _extract_json_block,
     build_script_prompt,
@@ -38,6 +39,12 @@ def provider_status() -> ProviderStatusResponse:
         api_configured=configured,
         free_tier_note=note,
     )
+
+
+@router.get("/usage")
+def get_agent_usage() -> dict[str, dict]:
+    """Return per-agent Gemini API usage, latency, and error tracking."""
+    return shared_gemini_service.get_usage_report()
 
 
 @router.post("/topics", response_model=TopicResearchResponse)
