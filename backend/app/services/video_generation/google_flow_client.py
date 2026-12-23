@@ -276,21 +276,25 @@ class GoogleFlowClient:
             await file_input.set_input_files(str(img_file))
             await asyncio.sleep(2.0)
         else:
-            upload_btn = page.locator("button:has-text('Upload media'), button:has-text('Upload')").first
+            upload_btn = page.locator(
+                ".cdk-overlay-container button:has-text('Upload media'), button:has-text('Upload media')"
+            ).first
             if await upload_btn.count() == 0:
                 raise FlowPreSubmitError(
-                    "Google Flow file input element not found; cannot upload required scene image."
+                    "Google Flow 'Upload media' button not found; cannot upload required scene image."
                 )
             async with page.expect_file_chooser(timeout=10000) as fc_info:
                 await upload_btn.click()
             fc = await fc_info.value
             await fc.set_files(str(img_file))
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(3.5)
 
-        add_to_prompt = page.locator("button:has-text('Add to prompt')").first
+        add_to_prompt = page.locator(
+            ".cdk-overlay-container button:has-text('Add to prompt'), button:has-text('Add to prompt')"
+        ).first
         if await add_to_prompt.count() > 0 and await add_to_prompt.is_visible():
             await add_to_prompt.click()
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(1.0)
 
     async def generate_scene_video(
         self,
@@ -343,6 +347,7 @@ class GoogleFlowClient:
 
         # --- POINT OF NO RETURN: submission_confirmed = True ---
         flow_project_url = str(page.url or FLOW_URL)
+        deadline = asyncio.get_event_loop().time() + timeout_seconds
         if on_stage is not None:
             await on_stage("generating", flow_project_url, "", "")
         detected_url = ""
