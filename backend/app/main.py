@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
-from app.routers import assets, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
+from app.routers import assets, browser_test, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
 from app.seed import seed_initial_data
 
 
@@ -46,6 +46,7 @@ app.include_router(exports.router)
 app.include_router(review.router)
 app.include_router(integrations.router)
 app.include_router(orchestrator.router)
+app.include_router(browser_test.router)
 
 
 @app.get("/")

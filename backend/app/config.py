@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     youtube_client_id: str = ""
     meta_app_id: str = ""
 
+    # Browser Automation Connection Settings (Meta AI inspection)
+    chrome_cdp_url: str = ""
+    chrome_executable_path: str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    chrome_profile_dir: str = "./chrome_automation_profile"
+    browser_headless: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -17,6 +17,8 @@ frontend/.vite/
 backend/.env
 backend/media_storage/
 media_storage/
+backend/chrome_automation_profile/
+chrome_automation_profile/
 
 # OS
 .DS_Store

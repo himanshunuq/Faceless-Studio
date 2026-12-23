@@ -17,6 +17,7 @@ def _make_test_client(tmp_path: Path) -> TestClient:
     settings.media_root = str(tmp_path / "media")
     settings.media_root_path.mkdir(parents=True, exist_ok=True)
     settings.ai_text_provider = "none"
+    settings.gemini_api_key = ""
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -1111,6 +1112,108 @@ def test_master_orchestrator_pipeline_retry_resume_and_qc_gate(tmp_path: Path, m
     assert qc_fail_res["status"] == "qc_failed"
     proj_after = client.get(f"/api/projects/{qc_fail_res['project_id']}").json()
     assert proj_after["status"] == "in_progress"
+
+
+def test_browser_manager_and_meta_ai_connection_mocked(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import pytest
+    from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserManager, BrowserSession
+    from app.services.image_generation.meta_ai_client import MetaAiClient
+
+    # 1. Missing Chrome executable raises clear BrowserConnectionError
+    mgr_missing = BrowserManager(
+        cdp_url="",
+        executable_path=str(tmp_path / "NonExistentChrome"),
+        profile_dir=str(tmp_path / "profile"),
+        headless=True,
+    )
+    with pytest.raises(BrowserConnectionError, match="Google Chrome executable not found"):
+        asyncio.run(mgr_missing.connect(fallback_to_profile=False))
+
+    # 2. Mocked MetaAiClient inspection (logged in + prompt input found)
+    class FakeLocator:
+        def __init__(self, count_val: int = 0, text_val: str = "Ask Meta AI anything", visible: bool = True):
+            self._count = count_val
+            self._text = text_val
+            self._visible = visible
+            self.first = self
+
+        async def count(self) -> int:
+            return self._count
+
+        async def is_visible(self) -> bool:
+            return self._visible
+
+        async def inner_text(self, timeout: int = 5000) -> str:
+            return self._text
+
+    class FakePage:
+        def __init__(self, body_text: str, has_login: bool, has_prompt: bool):
+            self._body_text = body_text
+            self._has_login = has_login
+            self._has_prompt = has_prompt
+
+        async def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: int = 20000):
+            return None
+
+        async def wait_for_timeout(self, ms: int):
+            return None
+
+        async def screenshot(self, path: str, full_page: bool = False):
+            Path(path).write_bytes(b"fake-png")
+
+        def locator(self, selector: str):
+            if selector == "body":
+                return FakeLocator(1, self._body_text)
+            if "Log in" in selector:
+                return FakeLocator(1 if self._has_login else 0)
+            if "Ask" in selector and self._has_prompt:
+                return FakeLocator(1, visible=True)
+            return FakeLocator(0, visible=False)
+
+        def is_closed(self) -> bool:
+            return False
+
+        async def close(self):
+            return None
+
+    class FakeManager:
+        def __init__(self, page):
+            self._page = page
+
+        async def connect(self):
+            return BrowserSession(playwright=None, context=None, page=self._page, mode="persistent_profile", owns_browser=False)
+
+        async def close(self, session):
+            return None
+
+    client = _make_test_client(tmp_path)
+    ok_report = asyncio.run(
+        MetaAiClient(FakeManager(FakePage("Welcome to Meta AI", has_login=False, has_prompt=True))).inspect_connection()
+    )
+    assert ok_report.browser_connected is True
+    assert ok_report.browser_mode == "persistent_profile"
+    assert ok_report.meta_ai_page_loaded is True
+    assert ok_report.login_detected is True
+    assert ok_report.prompt_input_detected is True
+    assert ok_report.screenshot_path.startswith("/media/debug/")
+
+    # 3. Mocked CAPTCHA detection
+    cap_report = asyncio.run(
+        MetaAiClient(FakeManager(FakePage("Please verify you are human (CAPTCHA)", has_login=True, has_prompt=False))).inspect_connection()
+    )
+    assert cap_report.access_restriction_detected is True
+    assert cap_report.restriction_type == "captcha"
+
+    # 4. Endpoint test with mocked MetaAiClient
+    async def mock_inspect(self, timeout_ms: int = 20000):
+        return ok_report
+
+    monkeypatch.setattr(MetaAiClient, "inspect_connection", mock_inspect)
+    api_res = client.post("/api/browser/meta-ai/connection-test")
+    assert api_res.status_code == 200
+    assert api_res.json()["prompt_input_detected"] is True
+
 
 
 
