@@ -224,23 +224,27 @@ class GoogleFlowClient:
                 raise FlowPreSubmitError("Google Flow login required. Please sign in to the automation browser profile.")
 
     async def _configure_low_credit_settings(self, page) -> None:
-        """Select Video + Frames + 9:16 + 360p + x1 (5 credits) in the Flow Settings popover."""
+        """Select Video + Frames + 9:16 + 360p + x1 inside the Settings popover and verify Video mode."""
         trigger = page.locator("button[aria-label='Settings trigger']").first
         if await trigger.count() == 0:
-            return
-        try:
-            await trigger.click()
-            await asyncio.sleep(0.5)
-            for label in ("Video", "Frames", "9:16", "360p", "x1"):
-                opt = page.locator(f"button:has-text('{label}')").first
-                if await opt.count() > 0 and await opt.is_visible():
-                    await opt.click()
-                    await asyncio.sleep(0.2)
-            # Close settings popover
-            await page.keyboard.press("Escape")
-            await asyncio.sleep(0.3)
-        except Exception:
-            pass
+            raise FlowPreSubmitError("Google Flow Settings trigger not found; cannot verify Video mode.")
+
+        await trigger.click()
+        await asyncio.sleep(0.6)
+        overlay = page.locator(".cdk-overlay-container").last
+        for label in ("Video", "Frames", "9:16", "360p", "x1"):
+            opt = overlay.locator(f"button:has-text('{label}')").first
+            if await opt.count() > 0 and await opt.is_visible():
+                await opt.click()
+                await asyncio.sleep(0.25)
+        await page.keyboard.press("Escape")
+        await asyncio.sleep(0.4)
+
+        trigger_text = ((await trigger.inner_text()) or "").lower()
+        if "video" not in trigger_text:
+            raise FlowPreSubmitError(
+                f"Google Flow is not in Video mode (Settings trigger shows: '{trigger_text.strip()}'). Aborting before submit."
+            )
 
     async def _upload_scene_image(self, page, img_file: Path) -> None:
         """Upload scene image into Google Flow Start frame / prompt box."""
@@ -361,6 +365,14 @@ class GoogleFlowClient:
             # avoiding false positives from lazy-hydrated gallery videos.
             await asyncio.sleep(10.0)
             while asyncio.get_event_loop().time() < deadline:
+                # Hover newest tile if needed so Flow mounts the <video> element
+                try:
+                    top_tile = page.locator("img[src*='flow.google.com/asb']").first
+                    if await top_tile.count() > 0 and await top_tile.is_visible():
+                        await top_tile.hover()
+                        await asyncio.sleep(1.0)
+                except Exception:
+                    pass
                 current_urls = await self._collect_video_urls(page)
                 new_urls = [u for u in current_urls if u not in existing_urls]
                 if new_urls:

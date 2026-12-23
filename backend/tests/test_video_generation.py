@@ -572,6 +572,7 @@ def test_google_flow_client_missing_file_input_guard_never_clicks_generate(tmp_p
     mock_page.locator = MagicMock(return_value=mock_locator)
 
     flow_client = GoogleFlowClient()
+    flow_client._configure_low_credit_settings = AsyncMock()
     try:
         asyncio.run(flow_client.generate_scene_video(mock_page, prompt="Test prompt", image_path=str(img_path)))
         assert False, "Expected FlowPreSubmitError when file_input.count() == 0"
