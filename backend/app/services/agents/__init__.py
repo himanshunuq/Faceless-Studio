@@ -466,6 +466,13 @@ class ScenePlanningAgent:
         )
 
 
+_BASE_NEGATIVE_PROMPT = (
+    "text, subtitles, logos, watermarks, signatures, blurry, low resolution, "
+    "extra wings, extra beaks, extra limbs, extra eyes, deformed anatomy, "
+    "inconsistent character colors, duplicate characters, cropped heads, missing body parts"
+)
+
+
 class ImagePromptAgent:
     name = "image_prompt_agent"
 
@@ -481,12 +488,136 @@ class ImagePromptAgent:
         return (
             {
                 "image_prompt": f"{visual_style}, {character_desc}, {visual_description}, vertical 9:16, no text",
-                "negative_prompt": "text, watermark, blurry, low resolution",
+                "negative_prompt": _BASE_NEGATIVE_PROMPT,
                 "camera_angle": "Dramatic close-up, 9:16 vertical",
                 "lighting_environment": "Volumetric studio lighting",
             },
             f"fallback ({status})",
         )
+
+    async def enrich_storyboard(
+        self,
+        scenes: list[dict],
+        handoff: StoryHandoffPayload | dict,
+        visual_style: str = "High-quality 3D animated family-friendly cartoon style, vertical 9:16",
+    ) -> tuple[list[dict], str]:
+        """
+        Transform validated Agent 3 scenes into production-ready image & negative prompts.
+        Enforces canonical character/object identity blocks deterministically from handoff.
+        """
+        import json as _json
+
+        handoff_model = (
+            handoff if isinstance(handoff, StoryHandoffPayload) else StoryHandoffPayload.model_validate(handoff)
+        )
+        char_map = {c.character_id: c for c in handoff_model.characters}
+        obj_map = {o.object_id: o for o in handoff_model.objects}
+
+        # Validate all scene character/object references upfront
+        for idx, sc in enumerate(scenes, start=1):
+            for cid in sc.get("character_ids") or []:
+                if cid not in char_map:
+                    raise ValueError(f"Scene {idx} references undefined character_id: '{cid}'")
+            for oid in sc.get("object_ids") or []:
+                if oid not in obj_map:
+                    raise ValueError(f"Scene {idx} references undefined object_id: '{oid}'")
+
+        compact_scenes = [
+            {
+                "order_index": sc.get("order_index", idx),
+                "story_phase": sc.get("story_phase"),
+                "visual_description": sc.get("visual_description"),
+                "character_actions": sc.get("character_actions"),
+                "object_position": sc.get("object_position"),
+                "foreground_background": sc.get("foreground_background"),
+                "camera_angle": sc.get("camera_angle"),
+                "lighting_environment": sc.get("lighting_environment"),
+            }
+            for idx, sc in enumerate(scenes, start=1)
+        ]
+        prompt = (
+            f"Enrich single-frame visual storytelling composition and scene-specific negative terms for {len(scenes)} scenes.\n"
+            f"Style: {visual_style}, vertical {handoff_model.aspect_ratio}.\n"
+            f"Scenes:\n{_json.dumps(compact_scenes, ensure_ascii=False, indent=2)}\n\n"
+            "Return strict JSON array of objects (one per scene in order) with keys: "
+            "order_index, frame_composition (concise English single-frame visual detail), extra_negatives (comma-separated string)."
+        )
+        parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
+        if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list):
+            parsed = parsed["scenes"]
+
+        enrichment_by_order: dict[int, dict] = {}
+        source = "gemini" if isinstance(parsed, list) and parsed else f"fallback ({status})"
+        if isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict) and item.get("order_index") is not None:
+                    enrichment_by_order[int(item["order_index"])] = item
+
+        enriched_scenes: list[dict] = []
+        for idx, sc in enumerate(scenes, start=1):
+            updated = dict(sc)
+            order_idx = int(updated.get("order_index", idx))
+            c_ids = list(updated.get("character_ids") or [])
+            o_ids = list(updated.get("object_ids") or [])
+
+            # Deterministic Character Identity Lock (only visible characters)
+            locked_chars = [
+                f"{char_map[cid].name}: {char_map[cid].visual_appearance}, {char_map[cid].distinguishing_features}"
+                for cid in c_ids
+            ]
+
+            # Deterministic Object Identity Lock (only visible objects)
+            phase_val = str(updated.get("story_phase", ""))
+            locked_objs = []
+            for oid in o_ids:
+                obj = obj_map[oid]
+                desc = f"{obj.name}: {obj.size}, {obj.shape}, {obj.color}, {obj.texture}, {obj.visual_appearance}"
+                if phase_val in ("BUILD", "REVEAL") and obj.transformation_rules:
+                    desc += f" ({obj.transformation_rules})"
+                locked_objs.append(desc)
+
+            extra = enrichment_by_order.get(order_idx, {})
+            frame_comp = str(extra.get("frame_composition") or "").strip()
+
+            prompt_parts = [
+                f"{visual_style}, vertical {handoff_model.aspect_ratio}",
+                f"Shot: {updated.get('camera_angle', 'Medium Shot, 9:16 vertical')}",
+                f"Lighting: {updated.get('lighting_environment', 'Warm natural daylight')}",
+            ]
+            if locked_chars:
+                prompt_parts.append("Characters: " + "; ".join(locked_chars))
+            if locked_objs:
+                prompt_parts.append("Objects: " + "; ".join(locked_objs))
+            if updated.get("character_actions"):
+                prompt_parts.append(f"Action & Expression: {updated['character_actions']}")
+            if updated.get("object_position"):
+                prompt_parts.append(f"Object Placement: {updated['object_position']}")
+            if updated.get("foreground_background"):
+                prompt_parts.append(f"Composition: {updated['foreground_background']}")
+            if updated.get("visual_description"):
+                prompt_parts.append(f"Scene: {updated['visual_description']}")
+            if frame_comp:
+                prompt_parts.append(f"Detail: {frame_comp}")
+
+            updated["image_prompt"] = ". ".join(prompt_parts)
+
+            # Deterministic Scene-Aware Negative Prompt
+            absent_exclusions = [
+                f"no {char_map[cid].name}" for cid in char_map if cid not in c_ids
+            ] + [
+                f"no {obj_map[oid].name}" for oid in obj_map if oid not in o_ids
+            ]
+            neg_parts = [_BASE_NEGATIVE_PROMPT]
+            if absent_exclusions:
+                neg_parts.append(", ".join(absent_exclusions))
+            extra_neg = str(extra.get("extra_negatives") or "").strip()
+            if extra_neg:
+                neg_parts.append(extra_neg)
+            updated["negative_prompt"] = ", ".join(neg_parts)
+
+            enriched_scenes.append(updated)
+
+        return enriched_scenes, source
 
 
 class AnimationPromptAgent:

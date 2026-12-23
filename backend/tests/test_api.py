@@ -736,6 +736,81 @@ def test_agent3_visibility_and_canonical_character_validation(monkeypatch) -> No
     assert "undefined object_id" in fb_obj_src
 
 
+def test_agent4_image_prompt_identity_locking_and_validation(monkeypatch) -> None:
+    import asyncio
+    import pytest
+    from app.services.agents import ImagePromptAgent, REQUIRED_PHASES, ScenePlanningAgent
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    fb = fallback_story_script_payload(
+        "लालची कौवा और सुनहरे अंडे का सच",
+        "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "सस्पेंस और लालच का परिणाम",
+        "hi",
+        38,
+    )
+    handoff = fb["handoff"]
+
+    async def mock_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_none)
+    scenes, _, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    orig_durations = [s["duration_seconds"] for s in scenes]
+
+    # Mock Gemini enrichment for Agent 4
+    async def mock_enrich(agent_name: str, prompt: str):
+        return [
+            {
+                "order_index": i + 1,
+                "frame_composition": f"Crisp 3D focal depth for scene {i + 1}",
+                "extra_negatives": "split screen",
+            }
+            for i in range(6)
+        ], "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_enrich)
+    enriched, src = asyncio.run(ImagePromptAgent().enrich_storyboard(scenes, handoff))
+    assert src == "gemini"
+
+    # 1, 2, 3, 4: Visible identity locking & absent exclusion
+    # Scene 3 (ISOLATE): Kallu present, TunTun absent
+    assert "कालू कौवा" in enriched[2]["image_prompt"]
+    assert "Crooked tail feather".lower() in enriched[2]["image_prompt"].lower()
+    assert "टुनटुन" not in enriched[2]["image_prompt"].split("Objects:")[0]
+    assert "no टुनटुन" in enriched[2]["negative_prompt"]
+
+    # Scene 4 (PROCESS): TunTun present, golden_fruit absent
+    assert "sky-blue head crest" in enriched[3]["image_prompt"]
+    assert "Objects:" not in enriched[3]["image_prompt"]
+    assert "no चमकीला सुनहरा जंगली फल" in enriched[3]["negative_prompt"]
+
+    # Scene 5 (BUILD) & Scene 6 (REVEAL): Golden fruit & both characters locked
+    assert "lemon-sized" in enriched[4]["image_prompt"]
+    assert "sky-blue head crest" in enriched[5]["image_prompt"]
+    assert "crooked tail feather" in enriched[5]["image_prompt"]
+
+    # 5, 6, 7: Negative prompts, phase order, duration preservation
+    for idx, sc in enumerate(enriched):
+        assert "watermarks" in sc["negative_prompt"]
+        assert "extra wings" in sc["negative_prompt"]
+        assert sc["story_phase"] == REQUIRED_PHASES[idx]
+        assert sc["duration_seconds"] == orig_durations[idx]
+
+    # 8: Missing/malformed character or object reference raises ValueError
+    bad_scenes = [dict(scenes[0])]
+    bad_scenes[0]["character_ids"] = ["missing_char"]
+    with pytest.raises(ValueError, match="undefined character_id"):
+        asyncio.run(ImagePromptAgent().enrich_storyboard(bad_scenes, handoff))
+
+    bad_obj_scenes = [dict(scenes[0])]
+    bad_obj_scenes[0]["object_ids"] = ["missing_obj"]
+    with pytest.raises(ValueError, match="undefined object_id"):
+        asyncio.run(ImagePromptAgent().enrich_storyboard(bad_obj_scenes, handoff))
+
+
+
 
 
 
