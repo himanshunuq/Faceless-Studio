@@ -242,6 +242,62 @@ export interface BulkImageJob {
   updated_at: string;
 }
 
+export interface BulkVideoSceneStatus {
+  scene_id: number | null;
+  scene_number: number;
+  title: string;
+  video_prompt: string;
+  image_path: string;
+  duration_seconds: number;
+  status:
+    | "pending"
+    | "submitting"
+    | "submitted_waiting"
+    | "downloading"
+    | "completed"
+    | "uncertain_post_submit"
+    | "failed_pre_submit"
+    | "failed_download";
+  submission_confirmed: boolean;
+  attempts: number;
+  generated_video_url: string;
+  video_url_type: string;
+  flow_project_url: string;
+  local_video_path: string;
+  video_url: string;
+  video_format: string;
+  file_size_bytes: number;
+  error_message: string;
+  updated_at: string;
+}
+
+export interface BulkVideoJob {
+  job_id: string;
+  project_id: number | null;
+  story_title: string;
+  story_slug: string;
+  status: string;
+  total_scenes: number;
+  completed_scenes: number;
+  failed_scenes: number;
+  uncertain_scenes: number;
+  pending_scenes: number;
+  current_scene_number: number | null;
+  manifest_url: string;
+  error_message: string;
+  scenes: BulkVideoSceneStatus[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VideoRetryApprovalChallenge {
+  approval_token: string;
+  job_id: string;
+  scene_number: number;
+  operation: string;
+  expires_at: string;
+}
+
 
 
 

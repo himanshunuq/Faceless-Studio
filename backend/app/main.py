@@ -5,8 +5,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
-from app.models import BulkImageJob
-from app.routers import assets, browser_test, bulk_images, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
+from app.models import BulkImageJob, BulkVideoJob
+from app.routers import assets, browser_test, bulk_images, bulk_videos, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
 from app.seed import seed_initial_data
 
 
@@ -23,6 +23,12 @@ async def lifespan(_: FastAPI):
             j.status = "paused"
             j.error_message = "Interrupted by backend restart; ready to resume."
         if interrupted:
+            db.commit()
+        interrupted_videos = db.query(BulkVideoJob).filter(BulkVideoJob.status == "running").all()
+        for vj in interrupted_videos:
+            vj.status = "paused"
+            vj.error_message = "Interrupted by backend restart; use download-only recovery or approve-retry."
+        if interrupted_videos:
             db.commit()
     yield
 
@@ -56,6 +62,7 @@ app.include_router(integrations.router)
 app.include_router(orchestrator.router)
 app.include_router(browser_test.router)
 app.include_router(bulk_images.router)
+app.include_router(bulk_videos.router)
 
 
 @app.get("/")

@@ -2,6 +2,7 @@ import type {
   Asset,
   AssetType,
   BulkImageJob,
+  BulkVideoJob,
   CharacterProfile,
   DashboardStats,
   ExportJob,
@@ -15,6 +16,7 @@ import type {
   Scene,
   StoryPhase,
   TopicResearchResponse,
+  VideoRetryApprovalChallenge,
 } from "../types/studio";
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -246,6 +248,77 @@ export const api = {
     request<BulkImageJob>(`/api/images/bulk/${jobId}/cancel`, {
       method: "POST",
     }),
+
+  listBulkVideoJobs: (projectId?: number) =>
+    request<BulkVideoJob[]>(
+      projectId !== undefined
+        ? `/api/videos/bulk?project_id=${projectId}`
+        : "/api/videos/bulk"
+    ),
+
+  startBulkVideoGeneration: (payload: {
+    project_id?: number;
+    story_title?: string;
+    timeout_seconds?: number;
+  }) =>
+    request<BulkVideoJob>("/api/videos/bulk/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}`),
+
+  pauseBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/pause`, {
+      method: "POST",
+    }),
+
+  cancelBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/cancel`, {
+      method: "POST",
+    }),
+
+  requestVideoRetryApproval: (jobId: string, sceneNumber: number) =>
+    request<VideoRetryApprovalChallenge>(
+      `/api/videos/bulk/${jobId}/request-retry-approval`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Studio-Approval-Source": "studio_ui",
+        },
+        body: JSON.stringify({
+          scene_number: sceneNumber,
+          operation: "approve_retry",
+        }),
+      }
+    ),
+
+  approveVideoRetry: (
+    jobId: string,
+    payload: { approval_token: string; scene_number: number }
+  ) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/approve-retry`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Approval-Source": "studio_ui",
+      },
+      body: JSON.stringify({
+        ...payload,
+        operation: "approve_retry",
+      }),
+    }),
+
+  recoverVideoSceneDownload: (jobId: string, sceneNumber: number) =>
+    request<BulkVideoJob>(
+      `/api/videos/bulk/${jobId}/scenes/${sceneNumber}/recover-download`,
+      {
+        method: "POST",
+      }
+    ),
 
   updateScene: (projectId: number, sceneId: number, payload: Partial<Scene>) =>
     request<Scene>(`/api/projects/${projectId}/scenes/${sceneId}`, {

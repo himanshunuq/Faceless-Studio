@@ -359,6 +359,81 @@ class ProviderStatusResponse(BaseModel):
     free_tier_note: str
 
 
+class BulkVideoSceneInput(BaseModel):
+    scene_id: int | None = None
+    order_index: int = Field(..., ge=1)
+    title: str = ""
+    video_prompt: str = Field(..., min_length=3)
+    image_path: str = ""
+    duration_seconds: int = Field(default=5, ge=2, le=15)
+
+
+class BulkVideoStartRequest(BaseModel):
+    project_id: int | None = None
+    story_title: str = ""
+    scenes: list[BulkVideoSceneInput] = Field(default_factory=list)
+    timeout_seconds: int = Field(default=180, ge=30, le=600)
+
+
+class BulkVideoSceneStatusRead(BaseModel):
+    scene_id: int | None = None
+    scene_number: int
+    title: str
+    video_prompt: str
+    image_path: str = ""
+    duration_seconds: int = 5
+    status: str  # pending | submitting | submitted_waiting | downloading | completed | uncertain_post_submit | failed_pre_submit | failed_download
+    submission_confirmed: bool = False
+    attempts: int = 0
+    generated_video_url: str = ""
+    video_url_type: str = ""  # https | blob | data | unknown
+    flow_project_url: str = ""
+    local_video_path: str = ""
+    video_url: str = ""
+    video_format: str = ""
+    file_size_bytes: int = 0
+    error_message: str = ""
+    updated_at: str = ""
+
+
+class BulkVideoJobRead(BaseModel):
+    job_id: str
+    project_id: int | None = None
+    story_title: str
+    story_slug: str
+    status: str
+    total_scenes: int
+    completed_scenes: int
+    failed_scenes: int
+    uncertain_scenes: int
+    pending_scenes: int
+    current_scene_number: int | None = None
+    manifest_url: str = ""
+    error_message: str = ""
+    scenes: list[BulkVideoSceneStatusRead] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class VideoRetryApprovalChallengeRequest(BaseModel):
+    scene_number: int = Field(..., ge=1)
+    operation: str = Field(default="approve_retry", pattern="^approve_retry$")
+
+
+class VideoRetryApprovalChallengeResponse(BaseModel):
+    approval_token: str
+    job_id: str
+    scene_number: int
+    operation: str
+    expires_at: datetime
+
+
+class VideoApproveRetryRequest(BaseModel):
+    approval_token: str = Field(..., min_length=16)
+    scene_number: int = Field(..., ge=1)
+    operation: str = Field(default="approve_retry", pattern="^approve_retry$")
+
+
 class ExportRequest(BaseModel):
     resolution: str = "1080x1920"
     fps: int = Field(default=30, ge=15, le=60)

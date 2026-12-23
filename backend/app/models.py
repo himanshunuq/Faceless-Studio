@@ -171,3 +171,40 @@ class BulkImageJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class BulkVideoJob(Base):
+    """Persists bulk Google Flow video generation job state and credit-safety flags across restarts."""
+
+    __tablename__ = "bulk_video_jobs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    story_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    story_slug: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
+    total_scenes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_scene_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    manifest_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    scenes_state_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class VideoRetryApprovalToken(Base):
+    """Single-use, short-lived, operation- and scene-bound token for approving credit-consuming retries."""
+
+    __tablename__ = "video_retry_approval_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("bulk_video_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    scene_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    operation: Mapped[str] = mapped_column(String(40), default="approve_retry", nullable=False)
+    approval_source: Mapped[str] = mapped_column(String(40), default="studio_ui", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

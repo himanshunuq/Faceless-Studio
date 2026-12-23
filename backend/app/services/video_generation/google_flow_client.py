@@ -1,0 +1,312 @@
+import asyncio
+import base64
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+
+FLOW_URL = "https://labs.google/fx/tools/flow"
+
+PROMPT_SELECTORS = [
+    "textarea",
+    "[contenteditable='true'][role='textbox']",
+    "[role='textbox']",
+]
+
+GENERATE_BUTTON_SELECTORS = [
+    "button:has-text('Generate')",
+    "button:has-text('Create')",
+    "button[aria-label*='Generate' i]",
+    "button[aria-label*='Submit' i]",
+]
+
+FILE_INPUT_SELECTORS = [
+    "input[type='file'][accept*='image']",
+    "input[type='file']",
+]
+
+DOWNLOAD_BUTTON_SELECTORS = [
+    "a[download]",
+    "button:has-text('Download')",
+    "button[aria-label*='Download' i]",
+]
+
+
+class FlowPreSubmitError(RuntimeError):
+    """Raised when an error occurs BEFORE clicking Generate (0 credits spent)."""
+
+
+class FlowPostSubmitUncertainError(RuntimeError):
+    """Raised when an error or timeout occurs AFTER clicking Generate (credits may have been spent)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        flow_project_url: str = "",
+        generated_video_url: str = "",
+        video_url_type: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.flow_project_url = flow_project_url
+        self.generated_video_url = generated_video_url
+        self.video_url_type = video_url_type
+
+
+@dataclass
+class FlowGenerationResult:
+    video_bytes: bytes
+    video_format: str
+    generated_video_url: str
+    video_url_type: Literal["https", "blob", "data", "unknown"]
+    flow_project_url: str
+    submission_confirmed: bool = True
+
+
+def classify_video_url(url: str) -> Literal["https", "blob", "data", "unknown"]:
+    low = (url or "").strip().lower()
+    if low.startswith("blob:"):
+        return "blob"
+    if low.startswith("https://") or low.startswith("http://"):
+        return "https"
+    if low.startswith("data:"):
+        return "data"
+    return "unknown"
+
+
+def validate_video_bytes(raw: bytes) -> tuple[bool, str]:
+    """Validate MP4/WebM magic bytes and minimum file size."""
+    if not raw or len(raw) < 1024:
+        return False, "unknown"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        return True, "mp4"
+    if raw[:4] == b"\x1a\x45\xdf\xa3":
+        return True, "webm"
+    return False, "unknown"
+
+
+async def extract_video_bytes_in_page(page, video_url: str) -> tuple[bytes, str]:
+    """
+    Download/extract video bytes inside the active Playwright page context.
+
+    CRITICAL for blob: URLs: blob:https://labs.google/... URLs exist ONLY in the
+    originating tab's memory and die on refresh, tab close, or backend restart.
+    Fetching them via in-page fetch() before closing the tab is mandatory.
+    """
+    url_type = classify_video_url(video_url)
+
+    if url_type == "data" and "," in video_url:
+        header, b64 = video_url.split(",", 1)
+        raw = base64.b64decode(b64)
+        ok, fmt = validate_video_bytes(raw)
+        if ok:
+            return raw, fmt
+        raise RuntimeError("Invalid video bytes in data: URL")
+
+    if url_type == "https":
+        try:
+            resp = await page.request.get(video_url, timeout=30000)
+            if resp.ok:
+                raw = await resp.body()
+                ok, fmt = validate_video_bytes(raw)
+                if ok:
+                    return raw, fmt
+        except Exception:
+            pass
+
+    # For blob: URLs (or https: fallback with in-page credentials/cookies)
+    b64_data = await page.evaluate(
+        """async (src) => {
+            const res = await fetch(src);
+            if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
+            const buf = await res.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(binary);
+        }""",
+        video_url,
+    )
+    raw = base64.b64decode(b64_data)
+    ok, fmt = validate_video_bytes(raw)
+    if not ok:
+        raise RuntimeError(f"Extracted bytes from {url_type} URL failed video signature validation")
+    return raw, fmt
+
+
+class GoogleFlowClient:
+    """Automates Google Flow / Veo image-to-video generation with strict credit-safety guarantees."""
+
+    async def _find_first_visible(self, page, selectors: list[str], timeout_ms: int = 4000):
+        for sel in selectors:
+            loc = page.locator(sel).first
+            try:
+                if await loc.count() > 0:
+                    await loc.wait_for(state="visible", timeout=timeout_ms)
+                    return loc
+            except Exception:
+                continue
+        return None
+
+    async def _collect_video_urls(self, page) -> list[str]:
+        return await page.evaluate(
+            """() => {
+                const urls = [];
+                for (const v of document.querySelectorAll('video')) {
+                    if (v.currentSrc) urls.push(v.currentSrc);
+                    if (v.src) urls.push(v.src);
+                    for (const s of v.querySelectorAll('source')) {
+                        if (s.src) urls.push(s.src);
+                    }
+                }
+                return [...new Set(urls.filter(Boolean))];
+            }"""
+        )
+
+    async def _check_auth_or_captcha(self, page) -> None:
+        text = (await page.evaluate("() => document.body ? document.body.innerText.slice(0, 2000) : ''")) or ""
+        low = text.lower()
+        if any(tok in low for tok in ("verify you are human", "captcha", "recaptcha")):
+            raise FlowPreSubmitError("CAPTCHA / human verification detected on Google Flow. Please solve it manually.")
+        if "sign in" in low and "labs.google" in (page.url or "").lower():
+            # Only raise if prompt box is not available
+            prompt_box = await self._find_first_visible(page, PROMPT_SELECTORS, timeout_ms=1500)
+            if prompt_box is None:
+                raise FlowPreSubmitError("Google Flow login required. Please sign in to the automation browser profile.")
+
+    async def generate_scene_video(
+        self,
+        page,
+        prompt: str,
+        image_path: str = "",
+        timeout_seconds: int = 180,
+    ) -> FlowGenerationResult:
+        """
+        Submit a single scene to Google Flow and immediately capture the resulting video bytes.
+
+        Pre-submit errors raise FlowPreSubmitError.
+        Any error/timeout AFTER clicking Generate raises FlowPostSubmitUncertainError
+        so callers NEVER auto-retry and double-spend credits.
+        """
+        try:
+            await page.goto(FLOW_URL, wait_until="domcontentloaded", timeout=30000)
+            await self._check_auth_or_captcha(page)
+
+            if image_path:
+                img_file = Path(image_path)
+                if img_file.is_file():
+                    file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
+                    if await file_input.count() > 0:
+                        await file_input.set_input_files(str(img_file))
+                        await asyncio.sleep(1.0)
+
+            prompt_box = await self._find_first_visible(page, PROMPT_SELECTORS, timeout_ms=8000)
+            if prompt_box is None:
+                raise FlowPreSubmitError("Google Flow prompt input not found on page.")
+
+            await prompt_box.click()
+            await prompt_box.fill(prompt)
+
+            existing_urls = set(await self._collect_video_urls(page))
+            gen_btn = await self._find_first_visible(page, GENERATE_BUTTON_SELECTORS, timeout_ms=5000)
+            if gen_btn is None:
+                raise FlowPreSubmitError("Google Flow Generate button not found.")
+
+            await gen_btn.click()
+        except FlowPreSubmitError:
+            raise
+        except Exception as exc:
+            raise FlowPreSubmitError(f"Pre-submit error on Google Flow: {exc}") from exc
+
+        # --- POINT OF NO RETURN: submission_confirmed = True ---
+        flow_project_url = str(page.url or FLOW_URL)
+        deadline = asyncio.get_event_loop().time() + timeout_seconds
+        detected_url = ""
+        url_type: Literal["https", "blob", "data", "unknown"] = "unknown"
+
+        try:
+            while asyncio.get_event_loop().time() < deadline:
+                current_urls = await self._collect_video_urls(page)
+                new_urls = [u for u in current_urls if u not in existing_urls]
+                if new_urls:
+                    detected_url = new_urls[-1]
+                    url_type = classify_video_url(detected_url)
+                    flow_project_url = str(page.url or flow_project_url)
+                    raw, fmt = await extract_video_bytes_in_page(page, detected_url)
+                    return FlowGenerationResult(
+                        video_bytes=raw,
+                        video_format=fmt,
+                        generated_video_url=detected_url,
+                        video_url_type=url_type,
+                        flow_project_url=flow_project_url,
+                        submission_confirmed=True,
+                    )
+                await asyncio.sleep(2.0)
+
+            raise FlowPostSubmitUncertainError(
+                f"Timed out after {timeout_seconds}s waiting for Google Flow video output.",
+                flow_project_url=str(page.url or flow_project_url),
+                generated_video_url=detected_url,
+                video_url_type=url_type,
+            )
+        except FlowPostSubmitUncertainError:
+            raise
+        except Exception as exc:
+            raise FlowPostSubmitUncertainError(
+                f"Post-submit error after clicking Generate: {exc}",
+                flow_project_url=str(page.url or flow_project_url),
+                generated_video_url=detected_url,
+                video_url_type=url_type,
+            ) from exc
+
+    async def recover_existing_video_only(
+        self,
+        page,
+        flow_project_url: str = "",
+        generated_video_url: str = "",
+    ) -> FlowGenerationResult:
+        """
+        Download-only recovery: NEVER fills prompts and NEVER clicks Generate.
+
+        Attempts to extract an already-generated video from:
+        1. `generated_video_url` if it is a still-valid https:// URL.
+        2. Navigating to `flow_project_url` and extracting the latest <video> or Download button.
+        """
+        if generated_video_url and classify_video_url(generated_video_url) == "https":
+            try:
+                raw, fmt = await extract_video_bytes_in_page(page, generated_video_url)
+                return FlowGenerationResult(
+                    video_bytes=raw,
+                    video_format=fmt,
+                    generated_video_url=generated_video_url,
+                    video_url_type="https",
+                    flow_project_url=flow_project_url,
+                    submission_confirmed=True,
+                )
+            except Exception:
+                pass
+
+        target_url = flow_project_url or FLOW_URL
+        await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+        await asyncio.sleep(2.0)
+
+        urls = await self._collect_video_urls(page)
+        if not urls:
+            raise RuntimeError(
+                "No existing video found on Google Flow project page during download-only recovery "
+                "(blob URLs from closed tabs cannot be recovered unless the project page re-hydrates a video element)."
+            )
+
+        latest_url = urls[-1]
+        raw, fmt = await extract_video_bytes_in_page(page, latest_url)
+        return FlowGenerationResult(
+            video_bytes=raw,
+            video_format=fmt,
+            generated_video_url=latest_url,
+            video_url_type=classify_video_url(latest_url),
+            flow_project_url=str(page.url or target_url),
+            submission_confirmed=True,
+        )
