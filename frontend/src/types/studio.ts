@@ -180,6 +180,27 @@ export interface FinalQcReport {
   source: string;
 }
 
+export interface StageStatusInfo {
+  status: string;
+  source: string;
+  attempts: number;
+  error: string;
+}
+
+export interface OrchestrationJob {
+  job_id: number;
+  project_id: number;
+  topic_input: string;
+  status: string;
+  current_stage: string;
+  stage_statuses: Record<string, StageStatusInfo>;
+  qc_report: FinalQcReport | null;
+  error_message: string;
+  created_at: string;
+  updated_at: string;
+}
+
+
 
 
 

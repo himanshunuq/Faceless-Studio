@@ -124,3 +124,27 @@ class ExportJob(Base):
     ffmpeg_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
     error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class OrchestrationJob(Base):
+    """Tracks end-to-end 6-agent automated pipeline executions and resume state."""
+
+    __tablename__ = "orchestration_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    topic_input: Mapped[str] = mapped_column(Text, nullable=False)
+    language: Mapped[str] = mapped_column(String(20), default="hi", nullable=False)
+    platform_target: Mapped[str] = mapped_column(String(50), default="youtube_shorts", nullable=False)
+    visual_style: Mapped[str] = mapped_column(String(200), default="High-quality 3D animated family-friendly cartoon style, vertical 9:16", nullable=False)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=38, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="running", nullable=False)  # running | completed | failed | qc_failed
+    current_stage: Mapped[str] = mapped_column(String(40), default="research", nullable=False)
+    stage_statuses_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    selected_idea_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    scenes_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

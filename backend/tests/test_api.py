@@ -988,6 +988,132 @@ def test_agent6_final_quality_control_agent(tmp_path: Path, monkeypatch) -> None
     assert leg_sb.json()["qc_report"] is None
 
 
+def test_master_orchestrator_pipeline_retry_resume_and_qc_gate(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+    from app.database import SessionLocal
+    from app.models import OrchestrationJob
+    from app.schemas import FinalQcReport, QcCategoryScore
+    from app.services.agents import (
+        FinalQualityControlAgent,
+        ResearchAgent,
+        ScenePlanningAgent,
+    )
+    from app.services.providers.gemini_service import shared_gemini_service
+
+    client = _make_test_client(tmp_path)
+
+    async def mock_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_none)
+
+    # 1. Transient retry on ResearchAgent -> succeeds on 2nd attempt
+    call_counter = {"n": 0}
+    orig_research_run = ResearchAgent.run
+
+    async def flaky_research(self, niche: str, language: str, platform_target: str, count: int):
+        call_counter["n"] += 1
+        if call_counter["n"] == 1:
+            raise httpx.ConnectError("transient network hiccup")
+        return await orig_research_run(self, niche, language, platform_target, count)
+
+    monkeypatch.setattr(ResearchAgent, "run", flaky_research)
+
+    res = client.post(
+        "/api/orchestrate",
+        json={
+            "topic": "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+            "title": "लालची कौवा और सुनहरे अंडे का सच",
+            "language": "hi",
+            "target_duration_seconds": 38,
+        },
+    )
+    assert res.status_code == 201
+    job = res.json()
+    assert job["status"] == "completed"
+    assert job["current_stage"] == "done"
+    assert job["stage_statuses"]["research"]["attempts"] == 2
+    assert job["qc_report"]["qc_status"] == "PASS"
+    assert len(client.get(f"/api/projects/{job['project_id']}/scenes").json()) == 6
+
+    # 2. Invalid agent output (ResearchAgent returns empty list) -> fails fast without retrying
+    async def empty_research(self, niche: str, language: str, platform_target: str, count: int):
+        return [], "offline", ""
+
+    monkeypatch.setattr(ResearchAgent, "run", empty_research)
+    fail_res = client.post(
+        "/api/orchestrate",
+        json={"topic": "Empty Test", "language": "hi"},
+    )
+    assert fail_res.status_code == 201
+    fail_job = fail_res.json()
+    assert fail_job["status"] == "failed"
+    assert fail_job["stage_statuses"]["research"]["attempts"] == 1
+
+    # 3. Failure in ScenePlanningAgent -> resume skips completed research & script stages!
+    monkeypatch.setattr(ResearchAgent, "run", orig_research_run)
+    orig_sb_run = ScenePlanningAgent.run
+
+    async def broken_sb(self, *args, **kwargs):
+        raise ValueError("simulated storyboard failure")
+
+    monkeypatch.setattr(ScenePlanningAgent, "run", broken_sb)
+    partial = client.post(
+        "/api/orchestrate",
+        json={"topic": "Resume Test", "title": "Resume Title", "language": "hi"},
+    ).json()
+    assert partial["status"] == "failed"
+    assert partial["stage_statuses"]["research"]["status"] == "completed"
+    assert partial["stage_statuses"]["script"]["status"] == "completed"
+    assert partial["stage_statuses"]["storyboard"]["status"] == "failed"
+
+    monkeypatch.setattr(ScenePlanningAgent, "run", orig_sb_run)
+    resumed = client.post(f"/api/orchestrate/{partial['job_id']}/resume")
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "completed"
+
+    # 4. Duplicate running job prevention -> 409
+    # Temporarily set job status to running via override DB
+    from app.database import get_db
+    from app.main import app
+
+    db_gen = app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    running_job = db.get(OrchestrationJob, partial["job_id"])
+    running_job.status = "running"
+    db.commit()
+
+    dup = client.post(
+        "/api/orchestrate",
+        json={"topic": "Dup", "project_id": partial["project_id"]},
+    )
+    assert dup.status_code == 409
+    running_job.status = "completed"
+    db.commit()
+
+    # 5. QC critical failure -> job.status == 'qc_failed' & project.status != 'waiting_for_external_asset'
+    def forced_qc_fail(self, scenes, handoff):
+        return FinalQcReport(
+            qc_status="FAIL",
+            overall_score=85,
+            category_scores=[QcCategoryScore(category="Story Structure", score=20, max_score=20, notes="ok")],
+            critical_errors=["Critical continuity failure"],
+            warnings=[],
+            correction_recommendations=[],
+            timing_drift_seconds=0,
+        )
+
+    monkeypatch.setattr(FinalQualityControlAgent, "evaluate", forced_qc_fail)
+    qc_fail_res = client.post(
+        "/api/orchestrate",
+        json={"topic": "QC Fail Test", "language": "hi"},
+    ).json()
+    assert qc_fail_res["status"] == "qc_failed"
+    proj_after = client.get(f"/api/projects/{qc_fail_res['project_id']}").json()
+    assert proj_after["status"] == "in_progress"
+
+
+
 
 
 

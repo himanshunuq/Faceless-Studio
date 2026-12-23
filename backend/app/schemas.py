@@ -254,6 +254,38 @@ class StoryboardGenerationResponse(BaseModel):
     qc_report: FinalQcReport | None = None
 
 
+class OrchestrateRequest(BaseModel):
+    topic: str = Field(..., min_length=1)
+    title: str = ""
+    language: str = "hi"
+    platform_target: str = "youtube_shorts"
+    visual_style: str = "High-quality 3D animated family-friendly cartoon style, vertical 9:16"
+    target_duration_seconds: int = Field(default=38, ge=15, le=90)
+    project_id: int | None = None
+    custom_instructions: str = ""
+
+
+class StageStatusInfo(BaseModel):
+    status: str  # pending | running | completed | failed
+    source: str = ""
+    attempts: int = 0
+    error: str = ""
+
+
+class OrchestrationJobRead(BaseModel):
+    job_id: int
+    project_id: int
+    topic_input: str
+    status: str  # running | completed | failed | qc_failed
+    current_stage: str
+    stage_statuses: dict[str, StageStatusInfo]
+    qc_report: FinalQcReport | None = None
+    error_message: str = ""
+    created_at: datetime
+    updated_at: datetime
+
+
+
 class ProviderStatusResponse(BaseModel):
     active_text_provider: str
     api_configured: bool

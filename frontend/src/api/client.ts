@@ -6,6 +6,7 @@ import type {
   ExportJob,
   FfmpegStatus,
   IntegrationCapability,
+  OrchestrationJob,
   Project,
   ProjectStatus,
   ProviderStatus,
@@ -179,6 +180,28 @@ export const api = {
 
   listIntegrations: () =>
     request<IntegrationCapability[]>("/api/integrations"),
+
+  runOrchestration: (payload: {
+    topic: string;
+    title?: string;
+    language: string;
+    platform_target: string;
+    target_duration_seconds: number;
+    custom_instructions?: string;
+  }) =>
+    request<OrchestrationJob>("/api/orchestrate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  resumeOrchestration: (jobId: number) =>
+    request<OrchestrationJob>(`/api/orchestrate/${jobId}/resume`, {
+      method: "POST",
+    }),
+
+  listOrchestrationJobs: () =>
+    request<OrchestrationJob[]>("/api/orchestrate"),
 
   updateScene: (projectId: number, sceneId: number, payload: Partial<Scene>) =>
     request<Scene>(`/api/projects/${projectId}/scenes/${sceneId}`, {

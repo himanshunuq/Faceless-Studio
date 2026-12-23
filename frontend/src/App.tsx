@@ -4,6 +4,7 @@ import { Layout, type NavSection } from "./components/Layout";
 import { NewProjectModal } from "./components/NewProjectModal";
 import { AssetLibrary } from "./pages/AssetLibrary";
 import { ComingSoonModule } from "./pages/ComingSoonModule";
+import { AutoPipeline } from "./pages/AutoPipeline";
 import { DashboardOverview } from "./pages/DashboardOverview";
 import { ExportHistory } from "./pages/ExportHistory";
 import { FinalReview } from "./pages/FinalReview";
@@ -83,6 +84,17 @@ export function App() {
               setActiveNav("project");
             }}
             onNewProject={() => setModalOpen(true)}
+          />
+        )}
+
+        {activeNav === "auto_pipeline" && (
+          <AutoPipeline
+            onOpenProject={(projectId) => {
+              setSelectedProjectId(projectId);
+              refreshAll();
+              setActiveNav("storyboard");
+            }}
+            onRefresh={refreshAll}
           />
         )}
 

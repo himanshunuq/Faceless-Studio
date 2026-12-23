@@ -11,11 +11,13 @@ import {
   Mic,
   Plus,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 import type { Project } from "../types/studio";
 
 export type NavSection =
   | "overview"
+  | "auto_pipeline"
   | "project"
   | "topic_research"
   | "script_editor"
@@ -39,6 +41,7 @@ interface LayoutProps {
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }[] = [
   { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard },
+  { id: "auto_pipeline", label: "Auto Studio Pipeline", icon: Wand2 },
   { id: "project", label: "Project & Storyboard", icon: Layers },
   { id: "topic_research", label: "Topic Research", icon: Lightbulb },
   { id: "script_editor", label: "Script Editor", icon: FileText },
