@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, FolderOpen, Image as ImageIcon, Loader2, Plus } from "lucide-react";
+import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus } from "lucide-react";
 import { api } from "../api/client";
 import type {
   BulkImageJob,
@@ -203,6 +203,8 @@ export function DashboardOverview({
   const workingAgent = agents.find((a) => a.status === "working") ?? null;
   const remainingAgents = agents.filter((a) => a.status !== "completed");
   const generatedScenes = imageJob?.scenes ?? [];
+  const generatedVideos = videoJob?.scenes ?? [];
+  const projectDisplayTitle = activeProject?.title || "No Active Project";
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -332,78 +334,155 @@ export function DashboardOverview({
           </div>
         </section>
 
-        {/* Right: TunTunToli Imanadar Chidiya Scrollable Scenes Folder */}
-        <section className="flex flex-col rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm lg:col-span-5">
-          <div className="flex items-center justify-between gap-2 border-b border-[#EBF0DF] pb-4">
-            <div className="min-w-0">
-              <h2 className="truncate text-base font-bold text-[#2C351B]">
-                TunTunToli Imanadar Chidiya
-              </h2>
-              <p className="text-xs text-[#66734B]">
-                {generatedScenes.length} scenes • Tap any scene to open folder
-              </p>
-            </div>
-            {activeProject && (
-              <button
-                onClick={() => onOpenSceneFolder(activeProject.id)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#EDF4DF] px-3 py-1.5 text-xs font-semibold text-[#3B4E1C] transition hover:bg-[#DCE7C5]"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                Open Folder
-              </button>
-            )}
-          </div>
-
-          <div className="mt-4 max-h-[430px] flex-1 space-y-2.5 overflow-y-auto pr-1">
-            {generatedScenes.length === 0 ? (
-              <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE5C8] bg-[#FAFBF7] p-6 text-center text-xs text-[#66734B]">
-                <ImageIcon className="mb-2 h-6 w-6 text-[#99B266]" />
-                No generated images yet.
+        {/* Right: Dynamic Images & Videos Scrollable Folders */}
+        <div className="space-y-6 lg:col-span-5">
+          {/* Images Folder */}
+          <section className="flex flex-col rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-[#EBF0DF] pb-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-[#2C351B]">
+                  {projectDisplayTitle} — Images
+                </h2>
+                <p className="text-xs text-[#66734B]">
+                  {generatedScenes.length} scenes • Tap to open folder
+                </p>
               </div>
-            ) : (
-              generatedScenes.map((sc) => (
-                <div
-                  key={sc.scene_number}
-                  onClick={() => activeProject && onOpenSceneFolder(activeProject.id)}
-                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-2.5 transition hover:border-[#6B8E23] hover:bg-[#EDF4DF]"
+              {activeProject && (
+                <button
+                  onClick={() => onOpenSceneFolder(activeProject.id)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#EDF4DF] px-3 py-1.5 text-xs font-semibold text-[#3B4E1C] transition hover:bg-[#DCE7C5]"
                 >
-                  {sc.image_url ? (
-                    <img
-                      src={sc.image_url}
-                      alt={`Scene ${sc.scene_number}`}
-                      className="h-16 w-11 shrink-0 rounded-lg border border-[#DCE5C8] object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg border border-[#DCE5C8] bg-white text-[10px] text-[#66734B]">
-                      #{sc.scene_number}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#2C351B]">
-                        Scene {sc.scene_number}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          sc.status === "completed"
-                            ? "bg-[#DCE9C4] text-[#3B4E1C]"
-                            : sc.status === "running"
-                            ? "bg-[#FDE047] text-[#5C4800]"
-                            : "bg-white text-[#66734B]"
-                        }`}
-                      >
-                        {sc.status}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-xs text-[#586342]">
-                      {sc.title}
-                    </p>
-                  </div>
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Open Folder
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 max-h-[240px] flex-1 space-y-2.5 overflow-y-auto pr-1">
+              {generatedScenes.length === 0 ? (
+                <div className="flex h-32 flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE5C8] bg-[#FAFBF7] p-4 text-center text-xs text-[#66734B]">
+                  <ImageIcon className="mb-1.5 h-5 w-5 text-[#99B266]" />
+                  No generated images yet.
                 </div>
-              ))
-            )}
-          </div>
-        </section>
+              ) : (
+                generatedScenes.map((sc) => (
+                  <div
+                    key={sc.scene_number}
+                    onClick={() => activeProject && onOpenSceneFolder(activeProject.id)}
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-2.5 transition hover:border-[#6B8E23] hover:bg-[#EDF4DF]"
+                  >
+                    {sc.image_url ? (
+                      <img
+                        src={sc.image_url}
+                        alt={`Scene ${sc.scene_number}`}
+                        className="h-14 w-10 shrink-0 rounded-lg border border-[#DCE5C8] object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-lg border border-[#DCE5C8] bg-white text-[10px] text-[#66734B]">
+                        #{sc.scene_number}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#2C351B]">
+                          Scene {sc.scene_number}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            sc.status === "completed"
+                              ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                              : sc.status === "running"
+                              ? "bg-[#FDE047] text-[#5C4800]"
+                              : "bg-white text-[#66734B]"
+                          }`}
+                        >
+                          {sc.status}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-[#586342]">
+                        {sc.title}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          {/* Videos Folder */}
+          <section className="flex flex-col rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-[#EBF0DF] pb-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-[#2C351B]">
+                  {projectDisplayTitle} — Videos
+                </h2>
+                <p className="text-xs text-[#66734B]">
+                  {generatedVideos.length} video clips • Tap to open folder
+                </p>
+              </div>
+              {activeProject && (
+                <button
+                  onClick={() => onOpenSceneFolder(activeProject.id)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#FEF9C3] px-3 py-1.5 text-xs font-semibold text-[#5C4800] transition hover:bg-[#FDE047]"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  Open Videos
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 max-h-[240px] flex-1 space-y-2.5 overflow-y-auto pr-1">
+              {generatedVideos.length === 0 ? (
+                <div className="flex h-32 flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE5C8] bg-[#FAFBF7] p-4 text-center text-xs text-[#66734B]">
+                  <Film className="mb-1.5 h-5 w-5 text-[#99B266]" />
+                  No generated videos yet.
+                </div>
+              ) : (
+                generatedVideos.map((v) => (
+                  <div
+                    key={v.scene_number}
+                    onClick={() => activeProject && onOpenSceneFolder(activeProject.id)}
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-2.5 transition hover:border-[#6B8E23] hover:bg-[#EDF4DF]"
+                  >
+                    {v.video_url ? (
+                      <video
+                        src={v.video_url}
+                        muted
+                        playsInline
+                        className="h-14 w-10 shrink-0 rounded-lg border border-[#DCE5C8] bg-black object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-lg border border-[#DCE5C8] bg-white text-[10px] text-[#66734B]">
+                        #{v.scene_number}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#2C351B]">
+                          Scene {v.scene_number}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            v.status === "completed"
+                              ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                              : v.status === "recovery_required"
+                              ? "bg-[#FDE047] text-[#5C4800]"
+                              : "bg-white text-[#66734B]"
+                          }`}
+                        >
+                          {v.status.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-[#586342]">
+                        {v.title}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
       </div>
 
       <section className="rounded-2xl border border-[#DCE5C8] bg-white shadow-sm">
