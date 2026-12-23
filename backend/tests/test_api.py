@@ -1215,6 +1215,46 @@ def test_browser_manager_and_meta_ai_connection_mocked(tmp_path: Path, monkeypat
     assert api_res.json()["prompt_input_detected"] is True
 
 
+def test_manual_login_profile_lock_and_endpoints(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import pytest
+    import app.services.image_generation.browser_manager as bm
+
+    # 1. SingletonLock prevents concurrent Chrome processes on the same profile
+    profile_dir = tmp_path / "chrome_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    (profile_dir / "SingletonLock").write_text("12345")
+
+    mgr = bm.BrowserManager(
+        cdp_url="",
+        executable_path=str(tmp_path / "FakeChrome"),
+        profile_dir=str(profile_dir),
+        headless=False,
+    )
+    assert mgr.is_profile_locked() is True
+    with pytest.raises(bm.BrowserConnectionError, match="already open in another session"):
+        asyncio.run(mgr.connect(fallback_to_profile=True))
+
+    # 2. API endpoints: open -> 409 when locked, status & close work cleanly
+    client = _make_test_client(tmp_path)
+
+    async def mock_open(target_url: str = "https://www.meta.ai/"):
+        raise bm.BrowserConnectionError("Manual login session already open")
+
+    monkeypatch.setattr("app.routers.browser_test.open_manual_login_session", mock_open)
+    open_conflict = client.post("/api/browser/meta-ai/login-session/open")
+    assert open_conflict.status_code == 409
+
+    status_res = client.get("/api/browser/meta-ai/login-session/status")
+    assert status_res.status_code == 200
+    assert "session_open" in status_res.json()
+
+    close_res = client.post("/api/browser/meta-ai/login-session/close")
+    assert close_res.status_code == 200
+    assert close_res.json()["session_open"] is False
+
+
+
 
 
 

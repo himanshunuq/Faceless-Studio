@@ -18,6 +18,9 @@ class BrowserSession:
     owns_browser: bool
 
 
+_active_manual_session: BrowserSession | None = None
+
+
 class BrowserManager:
     """Manages safe Playwright Chrome connections (CDP preferred, isolated persistent profile fallback)."""
 
@@ -36,6 +39,13 @@ class BrowserManager:
             profile_dir if profile_dir is not None else settings.chrome_profile_dir
         ).resolve()
         self.headless = settings.browser_headless if headless is None else headless
+
+    def is_profile_locked(self) -> bool:
+        """Check whether another Chrome process holds the profile lock."""
+        if _active_manual_session is not None:
+            return True
+        singleton_lock = self.profile_dir / "SingletonLock"
+        return singleton_lock.exists() or singleton_lock.is_symlink()
 
     async def connect(self, fallback_to_profile: bool = True) -> BrowserSession:
         try:
@@ -68,6 +78,13 @@ class BrowserManager:
                     ) from exc
 
         # 2. Fallback: Dedicated isolated persistent Chrome automation profile
+        if self.is_profile_locked():
+            await pw.stop()
+            raise BrowserConnectionError(
+                f"Automation Chrome profile at '{self.profile_dir}' is already open in another session. "
+                "Close the manual login window (or call /api/browser/meta-ai/login-session/close) first."
+            )
+
         if not Path(self.executable_path).is_file():
             await pw.stop()
             raise BrowserConnectionError(
@@ -116,3 +133,45 @@ class BrowserManager:
                 await session.playwright.stop()
         except Exception:
             pass
+
+
+async def open_manual_login_session(target_url: str = "https://www.meta.ai/") -> dict[str, str | bool]:
+    """Open the automation Chrome profile in visible headed mode for manual Meta AI login."""
+    global _active_manual_session
+    mgr = BrowserManager(headless=False)
+    if mgr.is_profile_locked():
+        raise BrowserConnectionError(
+            f"Manual login session or Chrome process is already using '{mgr.profile_dir}'."
+        )
+    session = await mgr.connect(fallback_to_profile=True)
+    _active_manual_session = session
+    try:
+        await session.page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+    except Exception:
+        # Keep window open even if initial load is slow so user can sign in
+        pass
+    return {
+        "session_open": True,
+        "browser_mode": session.mode,
+        "profile_dir": str(mgr.profile_dir),
+        "target_url": target_url,
+        "message": "Visible Chrome opened with the automation profile. Please sign in to Meta AI manually, then close the session and run connection-test.",
+    }
+
+
+def get_manual_login_status() -> dict[str, str | bool]:
+    mgr = BrowserManager(headless=False)
+    return {
+        "session_open": _active_manual_session is not None,
+        "profile_locked": mgr.is_profile_locked(),
+        "profile_dir": str(mgr.profile_dir),
+    }
+
+
+async def close_manual_login_session() -> dict[str, str | bool]:
+    global _active_manual_session
+    session = _active_manual_session
+    _active_manual_session = None
+    if session is not None:
+        await BrowserManager().close(session)
+    return {"session_open": False, "message": "Manual login browser session closed cleanly."}
