@@ -1,23 +1,46 @@
 """Modular AI Agents backed by SharedGeminiService with deterministic fallbacks."""
 
 import logging
-from pydantic import BaseModel, Field, ValidationError
+import re
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.models import Asset, ExportJob, Project, Scene
-from app.schemas import QaReportResponse
+from app.schemas import (
+    DialogueLine,
+    PlannedScene,
+    QaReportResponse,
+    StoryCharacter,
+    StoryHandoffPayload,
+    StoryObject,
+    StoryPhase,
+    StructuredPhase,
+)
 from app.services.providers.gemini_service import shared_gemini_service
 from app.services.providers.text_providers import (
     build_script_prompt,
     build_storyboard_prompt,
+    build_structured_storyboard_prompt,
     build_topic_prompt,
     fallback_script_payload,
     fallback_story_script_payload,
     fallback_storyboard_scenes,
+    fallback_structured_storyboard,
     fallback_topic_ideas,
 )
 from app.services.qa_checker import run_project_qa
 
 logger = logging.getLogger(__name__)
+
+
+REQUIRED_PHASES: tuple[str, ...] = (
+    "DECLARE",
+    "ASSESSMENT",
+    "ISOLATE",
+    "PROCESS",
+    "BUILD",
+    "REVEAL",
+)
+_BRACKET_TAG_RE = re.compile(r"\[([^\]]+)\]")
 
 
 class GeneratedScriptSchema(BaseModel):
@@ -27,23 +50,48 @@ class GeneratedScriptSchema(BaseModel):
     hashtags: str = Field(..., min_length=3)
     tags: str = ""
 
+    @field_validator("script_text")
+    @classmethod
+    def validate_exact_six_phases(cls, value: str) -> str:
+        found_tags = [tag.strip() for tag in _BRACKET_TAG_RE.findall(value)]
+        unexpected = [tag for tag in found_tags if tag not in REQUIRED_PHASES]
+        if unexpected:
+            raise ValueError(f"Malformed or unexpected phase label(s): {unexpected}")
+        if tuple(found_tags) != REQUIRED_PHASES:
+            missing = [p for p in REQUIRED_PHASES if p not in found_tags]
+            raise ValueError(
+                f"Expected exact 6 phases in order {list(REQUIRED_PHASES)}, got {found_tags} (missing: {missing})"
+            )
+        return value
+
 
 def _normalize_script_text(raw_script: object, phases_obj: object = None) -> str:
-    """Normalize string, dict of phases, or list of phase objects into labeled script text."""
+    """Prefer structured phases data when present; otherwise normalize string script_text in canonical order."""
+    if isinstance(phases_obj, dict) and phases_obj:
+        # Validate keys strictly without silently discarding any key/content
+        unexpected = [str(k).strip() for k in phases_obj.keys() if str(k).strip() not in REQUIRED_PHASES]
+        if unexpected:
+            return "\n".join(f"[{str(k).strip()}] {str(v).strip()}" for k, v in phases_obj.items())
+        lines = []
+        for phase in REQUIRED_PHASES:
+            if phase in phases_obj and str(phases_obj[phase]).strip():
+                lines.append(f"[{phase}] {str(phases_obj[phase]).strip()}")
+        return "\n".join(lines).strip()
+
     candidate = raw_script if raw_script is not None else phases_obj
     if isinstance(candidate, str):
         return candidate.strip()
     if isinstance(candidate, dict):
         lines = []
         for key, val in candidate.items():
-            tag = str(key).upper().strip()
+            tag = str(key).strip()
             lines.append(f"[{tag}] {str(val).strip()}")
         return "\n".join(lines).strip()
     if isinstance(candidate, list):
         lines = []
         for item in candidate:
             if isinstance(item, dict):
-                phase = str(item.get("phase") or item.get("story_phase") or item.get("name") or "").upper().strip()
+                phase = str(item.get("phase") or item.get("story_phase") or item.get("name") or "").strip()
                 text = str(item.get("text") or item.get("content") or item.get("narration") or "").strip()
                 if phase and text:
                     lines.append(f"[{phase}] {text}")
@@ -87,6 +135,109 @@ class ResearchAgent:
         return fallback, f"fallback ({status})", prompt
 
 
+def _build_handoff_from_parsed(
+    parsed: dict,
+    story_title: str,
+    language: str,
+    target_duration_seconds: int,
+    script_text: str,
+) -> StoryHandoffPayload:
+    """Construct and validate StoryHandoffPayload from structured Gemini JSON or legacy phases."""
+    raw_phases = parsed.get("phases")
+    structured_phases: list[StructuredPhase] = []
+
+    if isinstance(raw_phases, list) and len(raw_phases) == 6 and all(isinstance(p, dict) for p in raw_phases):
+        for idx, p in enumerate(raw_phases):
+            pname = str(p.get("phase_name") or p.get("phase") or "").strip()
+            if pname not in REQUIRED_PHASES:
+                raise ValueError(f"Malformed or unexpected phase label(s): [{pname}]")
+            if pname != REQUIRED_PHASES[idx]:
+                raise ValueError(f"Phase out of order at index {idx}: expected {REQUIRED_PHASES[idx]}, got {pname}")
+            dialogues = [
+                DialogueLine(speaker=str(d.get("speaker", "")).strip(), line=str(d.get("line", "")).strip())
+                for d in (p.get("dialogues") or [])
+                if isinstance(d, dict) and str(d.get("speaker", "")).strip() and str(d.get("line", "")).strip()
+            ]
+            structured_phases.append(
+                StructuredPhase(
+                    phase_name=StoryPhase(pname),
+                    narration=str(p.get("narration", "")).strip(),
+                    dialogues=dialogues,
+                    duration_seconds=max(2, min(30, int(p.get("duration_seconds", 6)))),
+                    visual_description=str(p.get("visual_description") or f"Visual for {pname}").strip(),
+                    story_purpose=str(p.get("story_purpose") or f"Advance story in {pname}").strip(),
+                )
+            )
+    else:
+        # Derive structured phases from validated script_text [LABEL] blocks
+        matches = list(re.finditer(r"\[([A-Z]+)\]\s*([^\[]*)", script_text))
+        per_dur = max(3, round(target_duration_seconds / 6))
+        for m in matches:
+            pname = m.group(1).strip()
+            body = m.group(2).strip()
+            structured_phases.append(
+                StructuredPhase(
+                    phase_name=StoryPhase(pname),
+                    narration=body,
+                    dialogues=[],
+                    duration_seconds=per_dur,
+                    visual_description=f"Scene illustrating {pname}: {body[:100]}",
+                    story_purpose=f"Story progression for {pname}",
+                )
+            )
+
+    raw_chars = parsed.get("characters") or []
+    characters: list[StoryCharacter] = []
+    for idx, c in enumerate(raw_chars):
+        if isinstance(c, dict) and str(c.get("name", "")).strip():
+            characters.append(
+                StoryCharacter(
+                    character_id=str(c.get("character_id") or f"char_{idx+1}").strip(),
+                    name=str(c.get("name")).strip(),
+                    visual_appearance=str(c.get("visual_appearance") or "Expressive 3D cartoon character").strip(),
+                    personality=str(c.get("personality") or "Expressive").strip(),
+                    distinguishing_features=str(c.get("distinguishing_features") or "Distinct silhouette").strip(),
+                )
+            )
+    if not characters:
+        characters.append(
+            StoryCharacter(
+                character_id="protagonist",
+                name="टुनटुन",
+                visual_appearance="Cute 3D cartoon songbird in vibrant colors",
+                personality="Curious and kind",
+                distinguishing_features="Expressive eyes",
+            )
+        )
+
+    raw_objs = parsed.get("objects") or []
+    objects: list[StoryObject] = []
+    for idx, o in enumerate(raw_objs):
+        if isinstance(o, dict) and str(o.get("name", "")).strip():
+            objects.append(
+                StoryObject(
+                    object_id=str(o.get("object_id") or f"obj_{idx+1}").strip(),
+                    name=str(o.get("name")).strip(),
+                    size=str(o.get("size") or "medium").strip(),
+                    shape=str(o.get("shape") or "oval").strip(),
+                    color=str(o.get("color") or "golden").strip(),
+                    texture=str(o.get("texture") or "smooth").strip(),
+                    visual_appearance=str(o.get("visual_appearance") or "Distinctive story object").strip(),
+                    transformation_rules=str(o.get("transformation_rules") or "").strip(),
+                )
+            )
+
+    return StoryHandoffPayload(
+        story_title=str(parsed.get("story_title") or story_title).strip(),
+        target_duration_seconds=int(parsed.get("target_duration_seconds") or sum(p.duration_seconds for p in structured_phases)),
+        language=str(parsed.get("language") or language).strip(),
+        aspect_ratio=str(parsed.get("aspect_ratio") or "9:16").strip(),
+        phases=structured_phases,
+        characters=characters,
+        objects=objects,
+    )
+
+
 class ContentScriptAgent:
     name = "content_script_agent"
 
@@ -97,7 +248,7 @@ class ContentScriptAgent:
         tone: str,
         duration_seconds: int,
         custom_instructions: str = "",
-    ) -> tuple[dict[str, str], str, str]:
+    ) -> tuple[dict, str, str]:
         if isinstance(topic, dict):
             topic_title = str(topic.get("title", "")).strip()
             hook_question = str(topic.get("hook_question") or topic_title).strip()
@@ -126,18 +277,46 @@ class ContentScriptAgent:
             parsed = parsed[0]
 
         if isinstance(parsed, dict):
+            raw_phases = parsed.get("phases")
+            if isinstance(raw_phases, list) and raw_phases:
+                lines = []
+                for p in raw_phases:
+                    if isinstance(p, dict):
+                        pname = str(p.get("phase_name") or p.get("phase") or "").strip()
+                        narr = str(p.get("narration", "")).strip()
+                        dlgs = " ".join(
+                            f"{d.get('speaker')}: \"{d.get('line')}\""
+                            for d in (p.get("dialogues") or [])
+                            if isinstance(d, dict)
+                        )
+                        lines.append(f"[{pname}] {narr}" + (f" {dlgs}" if dlgs else ""))
+                script_text_candidate = "\n".join(lines).strip()
+            else:
+                script_text_candidate = _normalize_script_text(parsed.get("script_text"), raw_phases)
+
             normalized = {
-                "script_text": _normalize_script_text(parsed.get("script_text"), parsed.get("phases")),
-                "seo_title": str(parsed.get("seo_title") or parsed.get("title") or "").strip(),
+                "script_text": script_text_candidate,
+                "seo_title": str(parsed.get("seo_title") or parsed.get("title") or parsed.get("story_title") or "").strip(),
                 "seo_description": str(parsed.get("seo_description") or parsed.get("description") or "").strip(),
                 "hashtags": _normalize_hashtags_field(parsed.get("hashtags")),
                 "tags": _normalize_tag_field(parsed.get("tags")),
             }
             try:
                 validated = GeneratedScriptSchema.model_validate(normalized)
-                return validated.model_dump(), "gemini", prompt
-            except ValidationError as exc:
-                reason = f"validation_error: {exc.errors()[0]['loc']} - {exc.errors()[0]['msg']}"
+                handoff = _build_handoff_from_parsed(
+                    parsed,
+                    topic_title or hook_question,
+                    language,
+                    duration_seconds,
+                    validated.script_text,
+                )
+                result = validated.model_dump()
+                result["handoff"] = handoff.model_dump()
+                return result, "gemini", prompt
+            except (ValidationError, ValueError) as exc:
+                reason = str(exc)
+                if isinstance(exc, ValidationError):
+                    reason = f"validation_error: {exc.errors()[0]['loc']} - {exc.errors()[0]['msg']}"
                 logger.warning("ContentScriptAgent validation failed: %s", reason)
                 status = reason
         else:
@@ -145,19 +324,121 @@ class ContentScriptAgent:
 
         if topic_title or topic_angle:
             return (
-                fallback_story_script_payload(topic_title or hook_question, hook_question, topic_angle, language),
+                fallback_story_script_payload(
+                    topic_title or hook_question, hook_question, topic_angle, language, duration_seconds
+                ),
                 f"fallback ({status})",
                 prompt,
             )
         return fallback_script_payload(hook_question, language), f"fallback ({status})", prompt
 
 
+def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandoffPayload) -> list[dict]:
+    """Validate Agent 3 scenes against StoryHandoffPayload rules."""
+    valid_char_ids = {c.character_id for c in handoff.characters}
+    valid_obj_ids = {o.object_id for o in handoff.objects}
+    validated: list[PlannedScene] = []
+
+    for idx, item in enumerate(scenes_raw, start=1):
+        c_ids = [str(cid) for cid in (item.get("character_ids") or []) if str(cid).strip()]
+        o_ids = [str(oid) for oid in (item.get("object_ids") or []) if str(oid).strip()]
+        unknown_chars = [cid for cid in c_ids if cid not in valid_char_ids]
+        unknown_objs = [oid for oid in o_ids if oid not in valid_obj_ids]
+        if unknown_chars:
+            raise ValueError(f"Scene {idx} references undefined character_id(s): {unknown_chars}")
+        if unknown_objs:
+            raise ValueError(f"Scene {idx} references undefined object_id(s): {unknown_objs}")
+
+        dlgs = [
+            DialogueLine(speaker=str(d.get("speaker", "")).strip(), line=str(d.get("line", "")).strip())
+            for d in (item.get("dialogues") or [])
+            if isinstance(d, dict) and str(d.get("speaker", "")).strip() and str(d.get("line", "")).strip()
+        ]
+        validated.append(
+            PlannedScene(
+                order_index=int(item.get("order_index", idx)),
+                story_phase=StoryPhase(str(item.get("story_phase", "")).strip()),
+                title=str(item.get("title", f"Scene {idx}")).strip(),
+                narration_text=str(item.get("narration_text", "")).strip(),
+                dialogues=dlgs,
+                visual_description=str(item.get("visual_description", "")).strip(),
+                character_ids=c_ids,
+                object_ids=o_ids,
+                character_description=str(item.get("character_description", "")).strip(),
+                character_actions=str(item.get("character_actions", "")).strip(),
+                camera_angle=str(item.get("camera_angle", "Medium shot, 9:16 vertical")).strip(),
+                lighting_environment=str(item.get("lighting_environment", "Natural forest daylight")).strip(),
+                visual_style=str(item.get("visual_style", "3D cartoon animation, vertical 9:16")).strip(),
+                image_prompt=str(item.get("image_prompt", "")).strip(),
+                negative_prompt=str(item.get("negative_prompt", "")).strip(),
+                video_prompt=str(item.get("video_prompt", "")).strip(),
+                duration_seconds=int(item.get("duration_seconds", 5)),
+            )
+        )
+
+    # Check 6-phase progression in order (allowing multiple scenes per phase)
+    distinct_phases: list[str] = []
+    for sc in validated:
+        if not distinct_phases or distinct_phases[-1] != sc.story_phase.value:
+            distinct_phases.append(sc.story_phase.value)
+    if tuple(distinct_phases) != REQUIRED_PHASES:
+        raise ValueError(f"Storyboard phases out of order or missing: {distinct_phases}")
+
+    # Check total duration within +/- 2s tolerance
+    total_dur = sum(sc.duration_seconds for sc in validated)
+    if abs(total_dur - handoff.target_duration_seconds) > 2:
+        raise ValueError(
+            f"Total scene duration {total_dur}s outside +/-2s tolerance of target {handoff.target_duration_seconds}s"
+        )
+
+    # Check no dialogue line from handoff was lost
+    expected_lines = {
+        d.line.strip()
+        for p in handoff.phases
+        for d in p.dialogues
+    }
+    if expected_lines:
+        present_text = " ".join(
+            [sc.narration_text for sc in validated]
+            + [d.line for sc in validated for d in sc.dialogues]
+        )
+        missing_dlgs = [ln for ln in expected_lines if ln not in present_text]
+        if missing_dlgs:
+            raise ValueError(f"Lost dialogue line(s) during storyboard conversion: {missing_dlgs}")
+
+    return [sc.model_dump() for sc in validated]
+
+
 class ScenePlanningAgent:
     name = "scene_planning_agent"
 
     async def run(
-        self, topic: str, script_text: str, character_desc: str, visual_style: str, scene_count: int
+        self,
+        topic: str = "",
+        script_text: str = "",
+        character_desc: str = "",
+        visual_style: str = "3D cartoon animation, vertical 9:16",
+        scene_count: int = 6,
+        handoff: StoryHandoffPayload | dict | None = None,
     ) -> tuple[list[dict], str, str]:
+        if handoff is not None:
+            handoff_model = (
+                handoff if isinstance(handoff, StoryHandoffPayload) else StoryHandoffPayload.model_validate(handoff)
+            )
+            handoff_dict = handoff_model.model_dump()
+            prompt = build_structured_storyboard_prompt(handoff_dict, visual_style)
+            parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
+            if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list):
+                parsed = parsed["scenes"]
+            if isinstance(parsed, list) and parsed:
+                try:
+                    return _validate_structured_storyboard(parsed, handoff_model), "gemini", prompt
+                except (ValidationError, ValueError) as exc:
+                    status = f"validation_error: {exc}"
+                    logger.warning("ScenePlanningAgent structured validation failed: %s", status)
+            return fallback_structured_storyboard(handoff_dict, visual_style), f"fallback ({status})", prompt
+
+        # Backwards-compatible legacy path
         prompt = build_storyboard_prompt(topic, script_text, character_desc, visual_style, scene_count)
         parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
         if isinstance(parsed, list) and parsed:

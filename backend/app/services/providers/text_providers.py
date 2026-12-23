@@ -193,11 +193,24 @@ def build_script_prompt(
         f"Story Concept / Emotional Angle: {topic_angle or 'Engaging short story'}\n"
         f"Required 6 Phases: {phases_str}\n"
         "Storytelling Requirements:\n"
-        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for voiceover, NOT a generic science/system explainer.\n"
-        "- Include: (1) Opening hook, (2) Character introductions, (3) Story progression, (4) Natural Hindi dialogues, (5) Voiceover narration, (6) All 6 labeled phases [DECLARE], [ASSESSMENT], [ISOLATE], [PROCESS], [BUILD], [REVEAL], and (7) Emotional takeaway ending.\n"
-        "- SEO metadata MUST match the actual story (no unrelated #ScienceInHindi or #HowItWorks tags).\n"
+        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for a 35-42s voiceover, NOT a generic science/system explainer.\n"
+        "- Use Devanagari script for all character names in Hindi scripts (e.g., टुनटुन, कालू कौवा — never Roman script inside Hindi prose).\n"
+        "- Follow clear cause-effect across all 6 labeled phases with NO character teleportation:\n"
+        "  [DECLARE]: Strong curiosity hook + protagonist discovers the mysterious object alone (antagonist does NOT already know about it).\n"
+        "  [ASSESSMENT]: Protagonist examines the object WITHOUT solving the mystery too early (e.g., suspects it may be a golden egg while noticing subtle clues like unusual texture or sweet scent).\n"
+        "  [ISOLATE]: Antagonist secretly watches, steals it when protagonist is away, and speaks a funny Hindi line.\n"
+        "  [PROCESS]: Protagonist discovers it missing, finds physical clues (e.g., black feathers, scent trail), and actively tracks the antagonist.\n"
+        "  [BUILD]: Gradual, visually logical reveal/transformation of the same object in sunlight (never swap it for an unrelated object).\n"
+        "  [REVEAL]: Protagonist arrives via the trail; humorous reaction from antagonist + memorable closing line from protagonist; warm, funny payoff.\n"
+        "- Strictly FORBID textbook endings ('नैतिक सीख:') and channel-subscription sentences ('जुड़े रहिए', 'subscribe') inside script_text.\n"
+        "- SEO metadata MUST match the actual story and channel brand (no unrelated #ScienceInHindi or #HowItWorks tags).\n"
         f"Extra instructions: {custom or 'None'}.\n"
-        "Return strict JSON object with string keys: script_text, seo_title, seo_description, hashtags, tags."
+        "Return strict JSON object with keys:\n"
+        "  story_title (string), target_duration_seconds (int, sum of phase durations), language (string), aspect_ratio ('9:16'),\n"
+        "  phases (array of 6 objects in exact order DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL; each with: phase_name, narration, dialogues (array of {speaker, line}), duration_seconds (int), visual_description, story_purpose),\n"
+        "  characters (array of {character_id, name, visual_appearance, personality, distinguishing_features}),\n"
+        "  objects (array of {object_id, name, size, shape, color, texture, visual_appearance, transformation_rules}),\n"
+        "  seo_title, seo_description, hashtags, tags."
     )
 
 
@@ -206,22 +219,108 @@ def fallback_story_script_payload(
     hook_question: str,
     angle: str,
     language: str,
-) -> dict[str, str]:
-    """Story-preserving fallback when Gemini fails, keeping characters and topic intact."""
+    target_duration_seconds: int = 38,
+) -> dict:
+    """Story-preserving fallback when Gemini fails, keeping characters, objects, and structured handoff intact."""
     if language.startswith("hi"):
+        phases = [
+            {
+                "phase_name": "DECLARE",
+                "narration": f"{hook_question} जंगल में टुनटुन चिड़िया को झाड़ियों के पीछे एक चमकती चीज़ मिली।",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": "TunTun peeks behind green forest bushes as a warm golden glow lights up her face.",
+                "story_purpose": "Opening curiosity hook and object discovery",
+            },
+            {
+                "phase_name": "ASSESSMENT",
+                "narration": "टुनटुन ने पास से देखा—वह भारी था और उससे मीठी खुशबू आ रही थी। उसने सोचा, क्या यह जादुई सोने का अंडा है?",
+                "dialogues": [],
+                "duration_seconds": 7,
+                "visual_description": "Close-up of a lemon-sized, orange-gold textured object glistening with dew while TunTun inspects it.",
+                "story_purpose": "Establish object identity and subtle fruit clues without spoiling the twist",
+            },
+            {
+                "phase_name": "ISOLATE",
+                "narration": "पास के पेड़ से कालू कौवा चुपचाप देख रहा था। टुनटुन के जाते ही कालू ने उसे उठा लिया।",
+                "dialogues": [{"speaker": "कालू कौवा", "line": "वाह! आज तो मेरी लॉटरी लग गई!"}],
+                "duration_seconds": 6,
+                "visual_description": "Kallu Crow swoops down from a high branch and snatches the golden object with a greedy grin.",
+                "story_purpose": "Theft inciting incident and antagonist introduction",
+            },
+            {
+                "phase_name": "PROCESS",
+                "narration": "टुनटुन लौटी तो घोंसला खाली था। जमीन पर कालू के काले पंख और मीठी खुशबू देखकर टुनटुन पीछा करने लगी।",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": "TunTun discovers her empty nest, spots black feathers and golden scent trails, and flies after them.",
+                "story_purpose": "Clue tracking and rising suspense",
+            },
+            {
+                "phase_name": "BUILD",
+                "narration": "धूप पड़ते ही उस चीज़ की सुनहरी परत पिघलने लगी और वह एक चिपचिपा मीठा जंगली फल निकला, जिससे कालू के पंख चिपक गए।",
+                "dialogues": [],
+                "duration_seconds": 7,
+                "visual_description": "Sunlight melts the golden dew layer into sticky sweet juice that glues Kallu Crow's wings.",
+                "story_purpose": "Gradual sunlight transformation and climax",
+            },
+            {
+                "phase_name": "REVEAL",
+                "narration": "टुनटुन वहाँ पहुँची तो कालू गोल-गोल घूम रहा था। टुनटुन हँस पड़ी।",
+                "dialogues": [{"speaker": "टुनटुन", "line": "कालू भैया, चोरी का फल हमेशा चिपचिपा ही होता है!"}],
+                "duration_seconds": 6,
+                "visual_description": "TunTun laughs from a branch while Kallu Crow spins comically stuck in the sticky fruit.",
+                "story_purpose": "Humorous payoff and resolution",
+            },
+        ]
+        characters = [
+            {
+                "character_id": "tuntun",
+                "name": "टुनटुन",
+                "visual_appearance": "Small, cute yellow-and-blue songbird with big expressive eyes and soft round wings",
+                "personality": "Curious, brave, observant, and warm-hearted",
+                "distinguishing_features": "Bright yellow chest, sky-blue head crest, expressive eyes",
+            },
+            {
+                "character_id": "kallu_crow",
+                "name": "कालू कौवा",
+                "visual_appearance": "Sleek black crow with a large curved beak and mischievous wide eyes",
+                "personality": "Greedy, overconfident, impulsive, comical",
+                "distinguishing_features": "Glossy black feathers, crooked tail feather",
+            },
+        ]
+        objects = [
+            {
+                "object_id": "golden_fruit",
+                "name": "चमकीला सुनहरा जंगली फल",
+                "size": "5 inches (large lemon-sized)",
+                "shape": "Smooth oval egg-like shape",
+                "color": "Warm orange-gold with glowing dew sheen",
+                "texture": "Slightly rough outer rind coated in golden resinous dew",
+                "visual_appearance": "Looks like a glowing golden egg in shade, emits subtle sweet aroma",
+                "transformation_rules": "In direct morning sunlight, the golden dew/resin layer melts into sticky sweet fruit juice",
+            }
+        ]
+        script_text = "\n".join(
+            f"[{p['phase_name']}] {p['narration']}"
+            + (" " + " ".join(f"{d['speaker']}: \"{d['line']}\"" for d in p["dialogues"]) if p["dialogues"] else "")
+            for p in phases
+        )
         return {
-            "script_text": (
-                f"[DECLARE] {hook_question} आइए सुनते हैं '{title}' की एक प्यारी सी कहानी!\n"
-                f"[ASSESSMENT] जंगल के हरे-भरे पेड़ पर नन्ही टुनटुन चिड़िया रहती थी, और पास ही एक चालाक कौआ भी था। ({angle})\n"
-                f"[ISOLATE] एक दिन टुनटुन को चमकता हुआ सुनहरा अंडा/कंकड़ मिला, जिसे देखकर कौए के मन में लालच आ गया।\n"
-                f"[PROCESS] कौए ने टुनटुन से कहा — 'यह सुनहरा खजाना मुझे दे दो!' लेकिन टुनटुन ने प्यार से समझाया कि बिना मेहनत और ईमानदारी के कुछ भी अपना नहीं होता।\n"
-                f"[BUILD] जब कौए ने लालच में आकर उसे छीनने की कोशिश की, तो वह खुद मुसीबत में फंस गया और टुनटुन ने ही उसकी मदद की।\n"
-                f"[REVEAL] कौए को अपनी गलती का एहसास हुआ! सच है — लालच से नहीं, बल्कि ईमानदारी और अच्छे दिल से ही सच्ची खुशी मिलती है।"
-            ),
-            "seo_title": f"{title} | {hook_question} 🐦✨ #TunTunToli",
-            "seo_description": f"{title} — {angle} देखिए टुनटुन चिड़िया की यह प्यारी और सीख देने वाली हिंदी कार्टून कहानी।",
-            "hashtags": "#TunTunToli #HindiKahaniya #MoralStory #KidsStoryHindi #CartoonShorts",
-            "tags": "tuntuntoli, hindi moral story, kids cartoon hindi, tuntun chidiya, bedtime story",
+            "script_text": script_text,
+            "seo_title": f"{title} | {hook_question} #TunTunToli",
+            "seo_description": f"{title} — {angle} देखिए टुनटुन चिड़िया की यह प्यारी और मजेदार हिंदी कार्टून कहानी।",
+            "hashtags": "#TunTunToli #HindiKahani #HindiCartoon #MoralStory",
+            "tags": "tuntuntoli, hindi moral story, kids cartoon hindi, tuntun chidiya, kallu kauwa",
+            "handoff": {
+                "story_title": title,
+                "target_duration_seconds": sum(p["duration_seconds"] for p in phases),
+                "language": language,
+                "aspect_ratio": "9:16",
+                "phases": phases,
+                "characters": characters,
+                "objects": objects,
+            },
         }
     return {
         "script_text": (
@@ -232,9 +331,9 @@ def fallback_story_script_payload(
             f"[BUILD] The crow's greed landed him in trouble, and kind-hearted TunTun stepped in to help him.\n"
             f"[REVEAL] The crow learned his lesson — true happiness comes from honesty and kindness, not greed!"
         ),
-        "seo_title": f"{title} | Moral Cartoon Story ✨",
+        "seo_title": f"{title} | Moral Cartoon Story",
         "seo_description": f"{title} — {angle}",
-        "hashtags": "#TunTunToli #MoralStory #KidsCartoon #BedtimeStory #Shorts",
+        "hashtags": "#TunTunToli #MoralStory #KidsCartoon #Shorts",
         "tags": "tuntuntoli, moral story, kids cartoon, animated short",
     }
 
@@ -269,6 +368,74 @@ def fallback_script_payload(topic: str, language: str) -> dict[str, str]:
         "hashtags": "#Shorts #HowItWorks #ScienceExplained #TechFacts",
         "tags": "how it works, science explained, shorts, reels, educational",
     }
+
+
+def build_structured_storyboard_prompt(handoff: dict, visual_style: str) -> str:
+    """Build a storyboard prompt using the full structured Agent 2 -> Agent 3 handoff."""
+    import json as _json
+
+    return (
+        f"Convert this structured story handoff into an ordered vertical ({handoff.get('aspect_ratio', '9:16')}) storyboard.\n"
+        f"Visual style: {visual_style}\n"
+        f"Target total duration: {handoff.get('target_duration_seconds', 38)} seconds.\n\n"
+        "RULES:\n"
+        "1. Preserve all 6 phases in order (DECLARE -> ASSESSMENT -> ISOLATE -> PROCESS -> BUILD -> REVEAL). A phase may have 1 or more scenes.\n"
+        "2. Do NOT invent new characters or objects; only reference character_ids and object_ids defined in the handoff.\n"
+        "3. Preserve EVERY narration and dialogue line from the handoff.\n"
+        "4. Sum of scene duration_seconds MUST equal target_duration_seconds (within +/- 2s).\n"
+        "5. Include character_actions, camera_angle (framing + shot type), lighting_environment, visual_description, image_prompt, negative_prompt, video_prompt.\n\n"
+        f"Handoff JSON:\n{_json.dumps(handoff, ensure_ascii=False, indent=2)}\n\n"
+        "Return strict JSON array of scene objects with keys: order_index, story_phase, title, narration_text, "
+        "dialogues (array of {speaker, line}), visual_description, character_ids (array), object_ids (array), "
+        "character_description, character_actions, camera_angle, lighting_environment, visual_style, "
+        "image_prompt, negative_prompt, video_prompt, duration_seconds."
+    )
+
+
+def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dict]:
+    """Deterministic storyboard fallback preserving all characters, objects, dialogues, and exact duration."""
+    chars = {c["character_id"]: c for c in handoff.get("characters", [])}
+    objs = {o["object_id"]: o for o in handoff.get("objects", [])}
+    char_summary = "; ".join(f"{c['name']}: {c['visual_appearance']}" for c in chars.values())
+    obj_summary = "; ".join(f"{o['name']}: {o['size']}, {o['shape']}, {o['color']}, {o['texture']}" for o in objs.values())
+
+    camera_shots = {
+        "DECLARE": ("Medium close-up, eye-level, 9:16 vertical", "Dappled golden forest sunlight through leaves"),
+        "ASSESSMENT": ("Extreme macro close-up, 9:16 vertical", "Warm morning glow highlighting object texture"),
+        "ISOLATE": ("High-angle sneaky POV shot, 9:16 vertical", "Shaded tree branch contrast with bright clearing"),
+        "PROCESS": ("Dynamic low-angle tracking shot, 9:16 vertical", "Sunbeams filtering onto forest floor clues"),
+        "BUILD": ("Tight close-up push-in, 9:16 vertical", "Direct bright morning sunlight melting golden sheen"),
+        "REVEAL": ("Two-shot medium framing, 9:16 vertical", "Warm bright forest clearing daylight"),
+    }
+
+    scenes: list[dict] = []
+    for idx, phase in enumerate(handoff.get("phases", []), start=1):
+        pname = phase["phase_name"]
+        cam, light = camera_shots.get(pname, ("Medium shot, 9:16 vertical", "Natural daylight"))
+        c_ids = list(chars.keys())
+        o_ids = list(objs.keys())
+        scenes.append(
+            {
+                "order_index": idx,
+                "story_phase": pname,
+                "title": f"{pname.title()} — {phase.get('story_purpose', '')[:40]}",
+                "narration_text": phase["narration"],
+                "dialogues": phase.get("dialogues", []),
+                "visual_description": phase["visual_description"],
+                "character_ids": c_ids,
+                "object_ids": o_ids,
+                "character_description": char_summary,
+                "character_actions": phase["visual_description"],
+                "camera_angle": cam,
+                "lighting_environment": light,
+                "visual_style": visual_style,
+                "image_prompt": f"{visual_style}, {cam}, {light}, {phase['visual_description']}. Characters: {char_summary}. Object: {obj_summary}. No text.",
+                "negative_prompt": "text, watermark, blurry, distorted anatomy, extra limbs",
+                "video_prompt": f"{cam}, smooth expressive cartoon character animation, {phase['duration_seconds']} seconds",
+                "duration_seconds": int(phase["duration_seconds"]),
+            }
+        )
+    return scenes
 
 
 def build_storyboard_prompt(

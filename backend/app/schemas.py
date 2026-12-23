@@ -281,4 +281,68 @@ class IntegrationCapability(BaseModel):
     notes: str
 
 
+class DialogueLine(BaseModel):
+    speaker: str = Field(..., min_length=1)
+    line: str = Field(..., min_length=1)
+
+
+class StructuredPhase(BaseModel):
+    phase_name: StoryPhase
+    narration: str = Field(..., min_length=1)
+    dialogues: list[DialogueLine] = Field(default_factory=list)
+    duration_seconds: int = Field(..., ge=2, le=30)
+    visual_description: str = Field(..., min_length=5)
+    story_purpose: str = Field(..., min_length=3)
+
+
+class StoryCharacter(BaseModel):
+    character_id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    visual_appearance: str = Field(..., min_length=5)
+    personality: str = Field(..., min_length=3)
+    distinguishing_features: str = Field(..., min_length=3)
+
+
+class StoryObject(BaseModel):
+    object_id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    size: str = Field(..., min_length=2)
+    shape: str = Field(..., min_length=2)
+    color: str = Field(..., min_length=2)
+    texture: str = Field(..., min_length=2)
+    visual_appearance: str = Field(..., min_length=5)
+    transformation_rules: str = ""
+
+
+class StoryHandoffPayload(BaseModel):
+    story_title: str = Field(..., min_length=1)
+    target_duration_seconds: int = Field(..., ge=15, le=90)
+    language: str = "hi"
+    aspect_ratio: str = "9:16"
+    phases: list[StructuredPhase] = Field(..., min_length=6, max_length=6)
+    characters: list[StoryCharacter] = Field(..., min_length=1)
+    objects: list[StoryObject] = Field(default_factory=list)
+
+
+class PlannedScene(BaseModel):
+    order_index: int = Field(..., ge=1)
+    story_phase: StoryPhase
+    title: str = Field(..., min_length=1)
+    narration_text: str = ""
+    dialogues: list[DialogueLine] = Field(default_factory=list)
+    visual_description: str = Field(..., min_length=5)
+    character_ids: list[str] = Field(default_factory=list)
+    object_ids: list[str] = Field(default_factory=list)
+    character_description: str = ""
+    character_actions: str = ""
+    camera_angle: str = Field(..., min_length=3)
+    lighting_environment: str = Field(..., min_length=3)
+    visual_style: str = "3D cartoon animation, vertical 9:16"
+    image_prompt: str = ""
+    negative_prompt: str = ""
+    video_prompt: str = ""
+    duration_seconds: int = Field(..., ge=1, le=30)
+
+
+
 

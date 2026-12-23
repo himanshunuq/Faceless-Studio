@@ -449,6 +449,143 @@ def test_content_script_agent_gemini_parsing_and_story_fallback(monkeypatch) -> 
     assert "#HowItWorks" not in fb_data["hashtags"]
 
 
+def test_content_script_agent_phase_label_validation(monkeypatch) -> None:
+    import asyncio
+    import re
+    from app.services.agents import ContentScriptAgent, REQUIRED_PHASES
+    from app.services.providers.gemini_service import shared_gemini_service
+
+    topic_obj = {
+        "title": "लालची कौवा और सुनहरे अंडे का सच",
+        "hook_question": "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "angle": "सस्पेंस और लालच का परिणाम",
+    }
+
+    # 1. Malformed phase label [ISولات] must be rejected by validation (not silently accepted)
+    async def mock_malformed(agent_name: str, prompt: str):
+        return (
+            {
+                "script_text": (
+                    "[DECLARE] हुक [ASSESSMENT] जांच [ISولات] चोरी "
+                    "[PROCESS] खोज [BUILD] धूप [REVEAL] अंत"
+                ),
+                "seo_title": "Test Title",
+                "seo_description": "Test description for story.",
+                "hashtags": "#TunTunToli",
+            },
+            "ok",
+        )
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_malformed)
+    mal_data, mal_src, _ = asyncio.run(ContentScriptAgent().run(topic_obj, "hi", "warm", 38))
+    assert mal_src.startswith("fallback")
+    assert "Malformed or unexpected phase label(s)" in mal_src
+    assert tuple(re.findall(r"\[([^\]]+)\]", mal_data["script_text"])) == REQUIRED_PHASES
+
+    # 2. Missing phase (BUILD omitted) must be rejected by validation
+    async def mock_missing(agent_name: str, prompt: str):
+        return (
+            {
+                "script_text": "[DECLARE] हुक [ASSESSMENT] जांच [ISOLATE] चोरी [PROCESS] खोज [REVEAL] अंत",
+                "seo_title": "Test Title",
+                "seo_description": "Test description for story.",
+                "hashtags": "#TunTunToli",
+            },
+            "ok",
+        )
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_missing)
+    miss_data, miss_src, _ = asyncio.run(ContentScriptAgent().run(topic_obj, "hi", "warm", 38))
+    assert miss_src.startswith("fallback")
+    assert "missing: ['BUILD']" in miss_src
+    assert tuple(re.findall(r"\[([^\]]+)\]", miss_data["script_text"])) == REQUIRED_PHASES
+
+
+def test_agent2_to_agent3_structured_handoff_and_validation(monkeypatch) -> None:
+    import asyncio
+    from app.services.agents import ContentScriptAgent, ScenePlanningAgent
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    # 1. Generate structured Agent 2 fallback handoff (multi-character + object)
+    fb = fallback_story_script_payload(
+        "लालची कौवा और सुनहरे अंडे का सच",
+        "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "सस्पेंस और लालच का परिणाम",
+        "hi",
+        37,
+    )
+    handoff = fb["handoff"]
+    assert len(handoff["phases"]) == 6
+    assert len(handoff["characters"]) == 2
+    assert len(handoff["objects"]) == 1
+
+    # 2. Valid multi-shot Agent 3 response from Gemini
+    valid_scenes = [
+        {
+            "order_index": idx + 1,
+            "story_phase": p["phase_name"],
+            "title": f"Shot {idx + 1}",
+            "narration_text": p["narration"],
+            "dialogues": p["dialogues"],
+            "visual_description": p["visual_description"],
+            "character_ids": ["tuntun", "kallu_crow"] if idx >= 2 else ["tuntun"],
+            "object_ids": ["golden_fruit"],
+            "character_actions": "Expressive action",
+            "camera_angle": "Medium close-up, 9:16 vertical",
+            "lighting_environment": "Warm forest sunlight",
+            "duration_seconds": p["duration_seconds"],
+        }
+        for idx, p in enumerate(handoff["phases"])
+    ]
+
+    async def mock_sb_ok(agent_name: str, prompt: str):
+        return valid_scenes, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_sb_ok)
+    scenes, src, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert src == "gemini"
+    assert len(scenes) == 6
+    assert sum(s["duration_seconds"] for s in scenes) == handoff["target_duration_seconds"]
+
+    # 3. Undefined character_id must trigger validation_error -> fallback
+    bad_char_scenes = [dict(s) for s in valid_scenes]
+    bad_char_scenes[0]["character_ids"] = ["unknown_fox"]
+
+    async def mock_sb_bad_char(agent_name: str, prompt: str):
+        return bad_char_scenes, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_sb_bad_char)
+    _, src_bad_char, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert src_bad_char.startswith("fallback")
+    assert "undefined character_id" in src_bad_char
+
+    # 4. Duration mismatch (>2s) must trigger validation_error -> fallback
+    bad_dur_scenes = [dict(s) for s in valid_scenes]
+    bad_dur_scenes[0]["duration_seconds"] = 20
+
+    async def mock_sb_bad_dur(agent_name: str, prompt: str):
+        return bad_dur_scenes, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_sb_bad_dur)
+    _, src_bad_dur, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert src_bad_dur.startswith("fallback")
+    assert "outside +/-2s tolerance" in src_bad_dur
+
+    # 5. Backwards compatibility with legacy Agent 3 callers
+    async def mock_legacy_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_legacy_none)
+    legacy_scenes, legacy_src, _ = asyncio.run(
+        ScenePlanningAgent().run("Legacy Topic", "Line 1\nLine 2", "Blue Orb", "3D Pixar", 4)
+    )
+    assert legacy_src.startswith("fallback")
+    assert len(legacy_scenes) == 4
+
+
+
+
 
 
 
