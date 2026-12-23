@@ -58,7 +58,10 @@ class SharedGeminiService:
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{settings.gemini_model}:generateContent"
         )
-        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
 
         last_err = ""
         start = time.monotonic()
@@ -79,6 +82,11 @@ class SharedGeminiService:
                 data = resp.json()
                 raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = _extract_json_block(raw_text)
+                if parsed is None:
+                    stats.failures += 1
+                    stats.last_error = f"JSON parse failed. Raw snippet: {raw_text[:240]}"
+                    stats.last_latency_ms = int((time.monotonic() - start) * 1000)
+                    return None, stats.last_error
                 stats.successes += 1
                 stats.last_error = ""
                 stats.last_latency_ms = int((time.monotonic() - start) * 1000)

@@ -14,7 +14,7 @@ def _extract_json_block(raw: str) -> dict | list | None:
     if fenced:
         cleaned = fenced.group(1).strip()
     try:
-        return json.loads(cleaned)
+        return json.loads(cleaned, strict=False)
     except json.JSONDecodeError:
         return None
 
@@ -175,14 +175,68 @@ def fallback_topic_ideas(niche: str, language: str, count: int) -> list[TopicIde
     return ideas
 
 
-def build_script_prompt(topic: str, language: str, tone: str, duration_seconds: int, custom: str) -> str:
+def build_script_prompt(
+    topic: str,
+    language: str,
+    tone: str,
+    duration_seconds: int,
+    custom: str,
+    topic_title: str = "",
+    topic_angle: str = "",
+    suggested_phases: list[str] | None = None,
+) -> str:
+    phases_str = ", ".join(suggested_phases) if suggested_phases else "DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL"
     return (
-        f"Write a {duration_seconds}-second faceless short-video script in language='{language}' (tone={tone}) "
-        f"for topic: '{topic}'.\n"
-        "Use the 6-phase storytelling framework intelligently (DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL — skip phases only if irrelevant).\n"
+        f"Write a {duration_seconds}-second faceless Hindi/English short-video script in language='{language}' (tone={tone}).\n"
+        f"Topic Title: {topic_title or topic}\n"
+        f"Hook Question: {topic}\n"
+        f"Story Concept / Emotional Angle: {topic_angle or 'Engaging short story'}\n"
+        f"Required 6 Phases: {phases_str}\n"
+        "Storytelling Requirements:\n"
+        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for voiceover, NOT a generic science/system explainer.\n"
+        "- Include: (1) Opening hook, (2) Character introductions, (3) Story progression, (4) Natural Hindi dialogues, (5) Voiceover narration, (6) All 6 labeled phases [DECLARE], [ASSESSMENT], [ISOLATE], [PROCESS], [BUILD], [REVEAL], and (7) Emotional takeaway ending.\n"
+        "- SEO metadata MUST match the actual story (no unrelated #ScienceInHindi or #HowItWorks tags).\n"
         f"Extra instructions: {custom or 'None'}.\n"
-        "Return strict JSON with keys: script_text, seo_title, seo_description, hashtags, tags."
+        "Return strict JSON object with string keys: script_text, seo_title, seo_description, hashtags, tags."
     )
+
+
+def fallback_story_script_payload(
+    title: str,
+    hook_question: str,
+    angle: str,
+    language: str,
+) -> dict[str, str]:
+    """Story-preserving fallback when Gemini fails, keeping characters and topic intact."""
+    if language.startswith("hi"):
+        return {
+            "script_text": (
+                f"[DECLARE] {hook_question} आइए सुनते हैं '{title}' की एक प्यारी सी कहानी!\n"
+                f"[ASSESSMENT] जंगल के हरे-भरे पेड़ पर नन्ही टुनटुन चिड़िया रहती थी, और पास ही एक चालाक कौआ भी था। ({angle})\n"
+                f"[ISOLATE] एक दिन टुनटुन को चमकता हुआ सुनहरा अंडा/कंकड़ मिला, जिसे देखकर कौए के मन में लालच आ गया।\n"
+                f"[PROCESS] कौए ने टुनटुन से कहा — 'यह सुनहरा खजाना मुझे दे दो!' लेकिन टुनटुन ने प्यार से समझाया कि बिना मेहनत और ईमानदारी के कुछ भी अपना नहीं होता।\n"
+                f"[BUILD] जब कौए ने लालच में आकर उसे छीनने की कोशिश की, तो वह खुद मुसीबत में फंस गया और टुनटुन ने ही उसकी मदद की।\n"
+                f"[REVEAL] कौए को अपनी गलती का एहसास हुआ! सच है — लालच से नहीं, बल्कि ईमानदारी और अच्छे दिल से ही सच्ची खुशी मिलती है।"
+            ),
+            "seo_title": f"{title} | {hook_question} 🐦✨ #TunTunToli",
+            "seo_description": f"{title} — {angle} देखिए टुनटुन चिड़िया की यह प्यारी और सीख देने वाली हिंदी कार्टून कहानी।",
+            "hashtags": "#TunTunToli #HindiKahaniya #MoralStory #KidsStoryHindi #CartoonShorts",
+            "tags": "tuntuntoli, hindi moral story, kids cartoon hindi, tuntun chidiya, bedtime story",
+        }
+    return {
+        "script_text": (
+            f"[DECLARE] {hook_question} Let's watch the story of '{title}'!\n"
+            f"[ASSESSMENT] In a sunny forest lived little TunTun the songbird, alongside a greedy crow. ({angle})\n"
+            f"[ISOLATE] One day, TunTun found a shiny golden treasure, sparking greed in the crow's heart.\n"
+            f"[PROCESS] The crow tried to take it away, while TunTun gently reminded him that honesty matters most.\n"
+            f"[BUILD] The crow's greed landed him in trouble, and kind-hearted TunTun stepped in to help him.\n"
+            f"[REVEAL] The crow learned his lesson — true happiness comes from honesty and kindness, not greed!"
+        ),
+        "seo_title": f"{title} | Moral Cartoon Story ✨",
+        "seo_description": f"{title} — {angle}",
+        "hashtags": "#TunTunToli #MoralStory #KidsCartoon #BedtimeStory #Shorts",
+        "tags": "tuntuntoli, moral story, kids cartoon, animated short",
+    }
 
 
 def fallback_script_payload(topic: str, language: str) -> dict[str, str]:

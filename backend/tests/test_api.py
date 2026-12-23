@@ -395,6 +395,61 @@ def test_shared_gemini_service_and_six_agents(tmp_path: Path) -> None:
         settings.gemini_api_key = orig_key
 
 
+def test_content_script_agent_gemini_parsing_and_story_fallback(monkeypatch) -> None:
+    import asyncio
+    from app.services.agents import ContentScriptAgent
+    from app.services.providers.gemini_service import shared_gemini_service
+
+    topic_obj = {
+        "title": "TunTun aur Sona Anda",
+        "hook_question": "Kya lalach ka fal meetha hota hai?",
+        "angle": "A short fable about a greedy crow trying to steal TunTun's shiny golden egg.",
+        "suggested_phases": ["DECLARE", "ASSESSMENT", "ISOLATE", "PROCESS", "BUILD", "REVEAL"],
+    }
+
+    # 1. Successful Gemini parsing (even when Gemini returns nested phases dict & list tags/hashtags)
+    async def mock_generate_ok(agent_name: str, prompt: str):
+        assert "TunTun aur Sona Anda" in prompt
+        return (
+            {
+                "phases": {
+                    "DECLARE": "क्या लालच का फल सच में मीठा होता है?",
+                    "ASSESSMENT": "जंगल में नन्ही टुनटुन चिड़िया और एक लालची कौआ रहते थे।",
+                    "ISOLATE": "एक दिन टुनटुन को सुनहरा अंडा मिला।",
+                    "PROCESS": "कौए ने कहा — यह मुझे दे दो!",
+                    "BUILD": "कौआ लालच में फंस गया और टुनटुन ने मदद की।",
+                    "REVEAL": "ईमानदारी में ही सच्ची खुशी है।",
+                },
+                "seo_title": "TunTun और सुनहरा अंडा | Hindi Moral Story",
+                "seo_description": "टुनटुन चिड़िया और लालची कौए की प्यारी कहानी।",
+                "hashtags": ["TunTunToli", "HindiKahaniya"],
+                "tags": ["tuntuntoli", "moral story"],
+            },
+            "ok",
+        )
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_generate_ok)
+    data, src, _ = asyncio.run(ContentScriptAgent().run(topic_obj, "hi", "warm_emotional", 45))
+    assert src == "gemini"
+    assert "[DECLARE]" in data["script_text"]
+    assert "[REVEAL]" in data["script_text"]
+    assert "#TunTunToli" in data["hashtags"]
+    assert "tuntuntoli, moral story" == data["tags"]
+
+    # 2. Fallback behavior preserves story topic & avoids science tags
+    async def mock_generate_fail(agent_name: str, prompt: str):
+        return None, "simulated_parse_error"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_generate_fail)
+    fb_data, fb_src, _ = asyncio.run(ContentScriptAgent().run(topic_obj, "hi", "warm_emotional", 45))
+    assert fb_src.startswith("fallback")
+    assert "TunTun aur Sona Anda" in fb_data["seo_title"]
+    assert "टुनटुन" in fb_data["script_text"]
+    assert "#ScienceInHindi" not in fb_data["hashtags"]
+    assert "#HowItWorks" not in fb_data["hashtags"]
+
+
+
 
 
 
