@@ -304,6 +304,7 @@ class GoogleFlowClient:
         timeout_seconds: int = 180,
         on_stage=None,
         project_url: str = "",
+        exclude_urls: set[str] | None = None,
     ) -> FlowGenerationResult:
         """
         Submit a single scene to Google Flow and immediately capture the resulting video bytes.
@@ -333,6 +334,8 @@ class GoogleFlowClient:
             await prompt_box.fill(prompt)
 
             existing_urls = set(await self._collect_video_urls(page))
+            if exclude_urls:
+                existing_urls |= set(exclude_urls)
             gen_btn = await self._find_first_visible(page, GENERATE_BUTTON_SELECTORS, timeout_ms=5000)
             if gen_btn is None:
                 raise FlowPreSubmitError("Google Flow Generate button not found.")
@@ -354,6 +357,9 @@ class GoogleFlowClient:
         url_type: Literal["https", "blob", "data", "unknown"] = "unknown"
 
         try:
+            # Give Flow a brief window to start the new job before polling,
+            # avoiding false positives from lazy-hydrated gallery videos.
+            await asyncio.sleep(10.0)
             while asyncio.get_event_loop().time() < deadline:
                 current_urls = await self._collect_video_urls(page)
                 new_urls = [u for u in current_urls if u not in existing_urls]

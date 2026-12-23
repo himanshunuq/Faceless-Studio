@@ -294,7 +294,7 @@ def test_meta_ai_image_to_flow_mapping_validation_and_persistence(tmp_path: Path
         mock_session.page = MagicMock()
         received_image_paths: list[str] = []
 
-        async def _fake_generate(page, prompt: str, image_path: str = "", timeout_seconds: int = 180, on_stage=None, project_url: str = ""):
+        async def _fake_generate(page, prompt: str, image_path: str = "", timeout_seconds: int = 180, on_stage=None, project_url: str = "", exclude_urls=None):
             received_image_paths.append(image_path)
             return FlowGenerationResult(
                 video_bytes=VALID_MP4_BYTES,

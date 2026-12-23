@@ -507,6 +507,11 @@ class BulkVideoGenerationManager:
                     raw_img_ref = sc.get("image_path", "")
                     target_flow_url = sc.get("flow_project_url", "")
                     current_attempts = sc["attempts"]
+                    known_video_urls = {
+                        s.get("generated_video_url", "")
+                        for s in scenes
+                        if (s.get("generated_video_url") or "").strip()
+                    }
 
                 async def _on_stage(stage: str, flow_url: str, gen_url: str, url_type: str) -> None:
                     with session_factory() as db:
@@ -542,6 +547,7 @@ class BulkVideoGenerationManager:
                         timeout_seconds=timeout_seconds,
                         on_stage=_on_stage,
                         project_url=target_flow_url,
+                        exclude_urls=known_video_urls,
                     )
                     local_path, filename = _unique_video_path(
                         self._story_dir(story_slug), scene_number, result.video_format
