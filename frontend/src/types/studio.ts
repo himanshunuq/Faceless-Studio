@@ -1,0 +1,154 @@
+export type ProjectStatus =
+  | "not_started"
+  | "in_progress"
+  | "waiting_for_external_asset"
+  | "ready_for_review"
+  | "approved"
+  | "exported";
+
+export type StoryPhase =
+  | "DECLARE"
+  | "ASSESSMENT"
+  | "ISOLATE"
+  | "PROCESS"
+  | "BUILD"
+  | "REVEAL";
+
+export type AssetType = "image" | "video_clip" | "voiceover" | "music" | "sfx";
+
+export interface Project {
+  id: number;
+  title: string;
+  topic: string;
+  language: string;
+  platform_target: string;
+  status: ProjectStatus;
+  script_text: string;
+  script_approved: boolean;
+  seo_title: string;
+  seo_description: string;
+  hashtags: string;
+  tags: string;
+  notes: string;
+  target_resolution: string;
+  target_fps: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Scene {
+  id: number;
+  project_id: number;
+  order_index: number;
+  story_phase: StoryPhase;
+  title: string;
+  narration_text: string;
+  visual_description: string;
+  character_description: string;
+  camera_angle: string;
+  lighting_environment: string;
+  visual_style: string;
+  image_prompt: string;
+  negative_prompt: string;
+  video_prompt: string;
+  duration_seconds: number;
+  status: string;
+  created_at: string;
+}
+
+export interface CharacterProfile {
+  id: number;
+  name: string;
+  description: string;
+  visual_style: string;
+  reference_image_path: string;
+  created_at: string;
+}
+
+export interface Asset {
+  id: number;
+  project_id: number;
+  scene_id: number | null;
+  asset_type: AssetType;
+  source_tool: string;
+  file_name: string;
+  file_path: string;
+  mime_type: string;
+  file_size_bytes: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface DashboardStats {
+  total_projects: number;
+  by_status: Record<string, number>;
+  total_scenes: number;
+  total_assets: number;
+  total_characters: number;
+}
+
+export interface TopicIdea {
+  title: string;
+  hook_question: string;
+  angle: string;
+  suggested_phases: StoryPhase[];
+}
+
+export interface TopicResearchResponse {
+  provider_used: string;
+  manual_prompt: string;
+  ideas: TopicIdea[];
+}
+
+export interface ProviderStatus {
+  active_text_provider: string;
+  api_configured: boolean;
+  free_tier_note: string;
+}
+
+export interface ExportJob {
+  id: number;
+  project_id: number;
+  status: string;
+  resolution: string;
+  fps: number;
+  include_subtitles: boolean;
+  bgm_volume: string;
+  output_file_path: string;
+  subtitle_file_path: string;
+  ffmpeg_command: string;
+  error_message: string;
+  created_at: string;
+}
+
+export interface FfmpegStatus {
+  installed: boolean;
+  binary_path: string;
+  install_hint: string;
+}
+
+export interface QaCheckItem {
+  key: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+}
+
+export interface QaReport {
+  project_id: number;
+  overall_ready: boolean;
+  checks: QaCheckItem[];
+}
+
+export interface IntegrationCapability {
+  id: string;
+  name: string;
+  category: string;
+  official_api_available: boolean;
+  auth_method: string;
+  configured: boolean;
+  notes: string;
+}
+
+
+

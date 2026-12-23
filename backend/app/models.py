@@ -1,0 +1,122 @@
+from datetime import datetime, timezone
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Project(Base):
+    """Represents a faceless short-form video project."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    topic: Mapped[str] = mapped_column(Text, nullable=False)
+    language: Mapped[str] = mapped_column(String(20), default="hi", nullable=False)  # hi | en | hi-en
+    platform_target: Mapped[str] = mapped_column(String(50), default="youtube_shorts", nullable=False)
+    status: Mapped[str] = mapped_column(String(40), default="not_started", nullable=False)
+    script_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    script_approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    seo_title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    seo_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    hashtags: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tags: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    target_resolution: Mapped[str] = mapped_column(String(20), default="1080x1920", nullable=False)
+    target_fps: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    scenes: Mapped[list["Scene"]] = relationship(
+        "Scene", back_populates="project", cascade="all, delete-orphan", order_by="Scene.order_index"
+    )
+    assets: Mapped[list["Asset"]] = relationship(
+        "Asset", back_populates="project", cascade="all, delete-orphan"
+    )
+
+
+class Scene(Base):
+    """Represents a single storyboard scene inside a video project."""
+
+    __tablename__ = "scenes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    story_phase: Mapped[str] = mapped_column(String(30), default="DECLARE", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    narration_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    visual_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    character_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    camera_angle: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    lighting_environment: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    visual_style: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    image_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    negative_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    video_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    status: Mapped[str] = mapped_column(String(40), default="pending", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    project: Mapped["Project"] = relationship("Project", back_populates="scenes")
+    assets: Mapped[list["Asset"]] = relationship("Asset", back_populates="scene")
+
+
+class CharacterProfile(Base):
+    """Reusable character reference for visual consistency across scenes."""
+
+    __tablename__ = "character_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    visual_style: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    reference_image_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Asset(Base):
+    """Tracks manually imported or locally generated media assets (image, video_clip, voiceover, music, sfx)."""
+
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    scene_id: Mapped[int | None] = mapped_column(ForeignKey("scenes.id", ondelete="SET NULL"), nullable=True, index=True)
+    asset_type: Mapped[str] = mapped_column(String(30), nullable=False)  # image | video_clip | voiceover | music | sfx
+    source_tool: Mapped[str] = mapped_column(String(80), default="manual_import", nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream", nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    project: Mapped["Project"] = relationship("Project", back_populates="assets")
+    scene: Mapped["Scene | None"] = relationship("Scene", back_populates="assets")
+
+
+class ExportJob(Base):
+    """Tracks MP4 video assembly jobs and export history."""
+
+    __tablename__ = "export_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)  # pending | completed | failed
+    resolution: Mapped[str] = mapped_column(String(20), default="1080x1920", nullable=False)
+    fps: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    include_subtitles: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    bgm_volume: Mapped[str] = mapped_column(String(10), default="0.18", nullable=False)
+    output_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    subtitle_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    ffmpeg_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

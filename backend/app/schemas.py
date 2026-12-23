@@ -1,0 +1,284 @@
+from datetime import datetime
+from enum import Enum
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ProjectStatus(str, Enum):
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    WAITING_FOR_EXTERNAL_ASSET = "waiting_for_external_asset"
+    READY_FOR_REVIEW = "ready_for_review"
+    APPROVED = "approved"
+    EXPORTED = "exported"
+
+
+class StoryPhase(str, Enum):
+    DECLARE = "DECLARE"
+    ASSESSMENT = "ASSESSMENT"
+    ISOLATE = "ISOLATE"
+    PROCESS = "PROCESS"
+    BUILD = "BUILD"
+    REVEAL = "REVEAL"
+
+
+class AssetType(str, Enum):
+    IMAGE = "image"
+    VIDEO_CLIP = "video_clip"
+    VOICEOVER = "voiceover"
+    MUSIC = "music"
+    SFX = "sfx"
+
+
+class ProjectCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    topic: str = Field(..., min_length=1)
+    language: str = "hi"
+    platform_target: str = "youtube_shorts"
+    target_resolution: str = "1080x1920"
+    target_fps: int = 30
+    notes: str = ""
+
+
+class ProjectUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    topic: str | None = Field(default=None, min_length=1)
+    language: str | None = None
+    platform_target: str | None = None
+    status: ProjectStatus | None = None
+    script_text: str | None = None
+    script_approved: bool | None = None
+    seo_title: str | None = None
+    seo_description: str | None = None
+    hashtags: str | None = None
+    tags: str | None = None
+    notes: str | None = None
+    target_resolution: str | None = None
+    target_fps: int | None = None
+
+
+class ProjectRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    topic: str
+    language: str
+    platform_target: str
+    status: ProjectStatus
+    script_text: str
+    script_approved: bool
+    seo_title: str
+    seo_description: str
+    hashtags: str
+    tags: str
+    notes: str
+    target_resolution: str
+    target_fps: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class SceneCreate(BaseModel):
+    order_index: int = Field(default=1, ge=1)
+    story_phase: StoryPhase = StoryPhase.DECLARE
+    title: str = Field(..., min_length=1, max_length=200)
+    narration_text: str = ""
+    visual_description: str = ""
+    character_description: str = ""
+    camera_angle: str = ""
+    lighting_environment: str = ""
+    visual_style: str = ""
+    image_prompt: str = ""
+    negative_prompt: str = ""
+    video_prompt: str = ""
+    duration_seconds: int = Field(default=5, ge=1, le=60)
+    status: str = "pending"
+
+
+class SceneUpdate(BaseModel):
+    order_index: int | None = Field(default=None, ge=1)
+    story_phase: StoryPhase | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    narration_text: str | None = None
+    visual_description: str | None = None
+    character_description: str | None = None
+    camera_angle: str | None = None
+    lighting_environment: str | None = None
+    visual_style: str | None = None
+    image_prompt: str | None = None
+    negative_prompt: str | None = None
+    video_prompt: str | None = None
+    duration_seconds: int | None = Field(default=None, ge=1, le=60)
+    status: str | None = None
+
+
+class SceneRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    order_index: int
+    story_phase: StoryPhase
+    title: str
+    narration_text: str
+    visual_description: str
+    character_description: str
+    camera_angle: str
+    lighting_environment: str
+    visual_style: str
+    image_prompt: str
+    negative_prompt: str
+    video_prompt: str
+    duration_seconds: int
+    status: str
+    created_at: datetime
+
+
+class CharacterCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(..., min_length=1)
+    visual_style: str = ""
+
+
+class CharacterRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str
+    visual_style: str
+    reference_image_path: str
+    created_at: datetime
+
+
+class AssetRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    scene_id: int | None
+    asset_type: AssetType
+    source_tool: str
+    file_name: str
+    file_path: str
+    mime_type: str
+    file_size_bytes: int
+    notes: str
+    created_at: datetime
+
+
+class DashboardStats(BaseModel):
+    total_projects: int
+    by_status: dict[str, int]
+    total_scenes: int
+    total_assets: int
+    total_characters: int
+
+
+class TopicResearchRequest(BaseModel):
+    niche: str = Field(..., min_length=1)
+    language: str = "hi"
+    platform_target: str = "youtube_shorts"
+    count: int = Field(default=5, ge=1, le=10)
+
+
+class TopicIdea(BaseModel):
+    title: str
+    hook_question: str
+    angle: str
+    suggested_phases: list[StoryPhase]
+
+
+class TopicResearchResponse(BaseModel):
+    provider_used: str
+    manual_prompt: str
+    ideas: list[TopicIdea]
+
+
+class ScriptGenerationRequest(BaseModel):
+    language: str | None = None
+    tone: str = "curious_educational"
+    target_duration_seconds: int = Field(default=35, ge=15, le=90)
+    custom_instructions: str = ""
+
+
+class ScriptGenerationResponse(BaseModel):
+    provider_used: str
+    manual_prompt: str
+    project: ProjectRead
+
+
+class StoryboardGenerationRequest(BaseModel):
+    character_id: int | None = None
+    scene_count: int = Field(default=6, ge=3, le=10)
+    visual_style: str = "Pixar-inspired 3D scientific animation, vertical 9:16"
+    replace_existing: bool = True
+
+
+class StoryboardGenerationResponse(BaseModel):
+    provider_used: str
+    manual_prompt: str
+    scenes: list[SceneRead]
+
+
+class ProviderStatusResponse(BaseModel):
+    active_text_provider: str
+    api_configured: bool
+    free_tier_note: str
+
+
+class ExportRequest(BaseModel):
+    resolution: str = "1080x1920"
+    fps: int = Field(default=30, ge=15, le=60)
+    include_subtitles: bool = True
+    bgm_volume: float = Field(default=0.18, ge=0.0, le=1.0)
+    use_images_as_fallback: bool = True
+
+
+class ExportJobRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    status: str
+    resolution: str
+    fps: int
+    include_subtitles: bool
+    bgm_volume: str
+    output_file_path: str
+    subtitle_file_path: str
+    ffmpeg_command: str
+    error_message: str
+    created_at: datetime
+
+
+class FfmpegStatusResponse(BaseModel):
+    installed: bool
+    binary_path: str
+    install_hint: str
+
+
+class QaCheckItem(BaseModel):
+    key: str
+    label: str
+    status: str  # pass | warn | fail
+    detail: str
+
+
+class QaReportResponse(BaseModel):
+    project_id: int
+    overall_ready: bool
+    checks: list[QaCheckItem]
+
+
+class IntegrationCapability(BaseModel):
+    id: str
+    name: str
+    category: str  # publishing | ai_provider | scheduler | agent
+    official_api_available: bool
+    auth_method: str
+    configured: bool
+    notes: str
+
+
+

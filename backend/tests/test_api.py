@@ -1,0 +1,353 @@
+from pathlib import Path
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.config import settings
+from app.database import Base, get_db
+from app.main import app
+
+
+def _make_test_client(tmp_path: Path) -> TestClient:
+    db_file = tmp_path / "test_studio.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False}, future=True)
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine, future=True)
+    Base.metadata.create_all(bind=test_engine)
+
+    settings.media_root = str(tmp_path / "media")
+    settings.media_root_path.mkdir(parents=True, exist_ok=True)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    return TestClient(app)
+
+
+def test_health_check(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert res.json()["status"] == "ok"
+
+
+def test_project_scene_and_asset_lifecycle(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+
+    # 1. Create project
+    proj_res = client.post(
+        "/api/projects",
+        json={
+            "title": "Test Hindi Short",
+            "topic": "मोबाइल चार्जर कैसे काम करता है?",
+            "language": "hi",
+            "platform_target": "youtube_shorts",
+        },
+    )
+    assert proj_res.status_code == 201
+    project = proj_res.json()
+    assert project["status"] == "not_started"
+
+    # 2. Update project status
+    patch_res = client.patch(f"/api/projects/{project['id']}", json={"status": "in_progress"})
+    assert patch_res.status_code == 200
+    assert patch_res.json()["status"] == "in_progress"
+
+    # 3. Create scene
+    scene_res = client.post(
+        f"/api/projects/{project['id']}/scenes",
+        json={
+            "order_index": 1,
+            "story_phase": "DECLARE",
+            "title": "Opening Hook",
+            "narration_text": "क्या आपने कभी सोचा है?",
+            "image_prompt": "Vertical 9:16 3D render of phone charger",
+            "video_prompt": "Slow push in, 5s",
+            "duration_seconds": 5,
+        },
+    )
+    assert scene_res.status_code == 201
+    scene = scene_res.json()
+    assert scene["story_phase"] == "DECLARE"
+
+    # 4. Upload manual asset
+    upload_res = client.post(
+        "/api/assets/upload",
+        data={
+            "project_id": str(project["id"]),
+            "scene_id": str(scene["id"]),
+            "asset_type": "image",
+            "source_tool": "Meta AI",
+            "notes": "Generated manually in Meta AI",
+        },
+        files={"file": ("scene1.png", b"fake-png-bytes", "image/png")},
+    )
+    assert upload_res.status_code == 201
+    asset = upload_res.json()
+    assert asset["source_tool"] == "Meta AI"
+    assert asset["file_size_bytes"] == len(b"fake-png-bytes")
+
+    # 5. Stats check
+    stats_res = client.get("/api/projects/stats")
+    assert stats_res.status_code == 200
+    stats = stats_res.json()
+    assert stats["total_projects"] == 1
+    assert stats["total_scenes"] == 1
+    assert stats["total_assets"] == 1
+
+    # 6. Delete asset & project
+    del_asset = client.delete(f"/api/assets/{asset['id']}")
+    assert del_asset.status_code == 204
+    del_proj = client.delete(f"/api/projects/{project['id']}")
+    assert del_proj.status_code == 204
+
+
+def test_character_profile_crud(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+    res = client.post(
+        "/api/characters",
+        json={
+            "name": "Electron Mascot",
+            "description": "Glowing blue orb",
+            "visual_style": "3D Pixar style",
+        },
+    )
+    assert res.status_code == 201
+    char_id = res.json()["id"]
+
+    dup = client.post(
+        "/api/characters",
+        json={"name": "Electron Mascot", "description": "Duplicate"},
+    )
+    assert dup.status_code == 409
+
+    list_res = client.get("/api/characters")
+    assert len(list_res.json()) == 1
+
+    del_res = client.delete(f"/api/characters/{char_id}")
+    assert del_res.status_code == 204
+
+
+def test_phase2_topic_script_and_storyboard_generation(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+
+    # Provider status
+    status_res = client.get("/api/ai/provider-status")
+    assert status_res.status_code == 200
+    assert status_res.json()["active_text_provider"] == "manual_template"
+
+    # Topic research
+    topics_res = client.post(
+        "/api/ai/topics",
+        json={"niche": "Mobile Tech", "language": "hi", "platform_target": "youtube_shorts", "count": 3},
+    )
+    assert topics_res.status_code == 200
+    ideas = topics_res.json()["ideas"]
+    assert len(ideas) == 3
+
+    # Create project + character
+    proj = client.post(
+        "/api/projects",
+        json={"title": "Charger Video", "topic": ideas[0]["hook_question"], "language": "hi"},
+    ).json()
+    char = client.post(
+        "/api/characters",
+        json={"name": "Blue Orb", "description": "Cute glowing cyan orb"},
+    ).json()
+
+    # Generate 6-phase script
+    script_res = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-script",
+        json={"language": "hi", "target_duration_seconds": 35},
+    )
+    assert script_res.status_code == 200
+    assert "[DECLARE]" in script_res.json()["project"]["script_text"]
+
+    # Generate storyboard with character consistency
+    sb_res = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-storyboard",
+        json={"character_id": char["id"], "scene_count": 6, "replace_existing": True},
+    )
+    assert sb_res.status_code == 200
+    scenes = sb_res.json()["scenes"]
+    assert len(scenes) == 6
+    assert "Blue Orb" in scenes[0]["image_prompt"]
+    assert scenes[0]["camera_angle"] != ""
+    assert scenes[0]["lighting_environment"] != ""
+
+
+def test_phase3_character_reference_asset_replace_and_reorder(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+
+    char = client.post(
+        "/api/characters",
+        json={"name": "Ref Char", "description": "Robot mascot"},
+    ).json()
+    ref_res = client.post(
+        f"/api/characters/{char['id']}/reference-image",
+        files={"file": ("ref.png", b"ref-image-bytes", "image/png")},
+    )
+    assert ref_res.status_code == 200
+    assert ref_res.json()["reference_image_path"].startswith("/media/characters/")
+
+    proj = client.post(
+        "/api/projects",
+        json={"title": "Phase 3 Test", "topic": "Test topic", "language": "hi"},
+    ).json()
+    s1 = client.post(
+        f"/api/projects/{proj['id']}/scenes",
+        json={"order_index": 1, "story_phase": "DECLARE", "title": "First"},
+    ).json()
+    s2 = client.post(
+        f"/api/projects/{proj['id']}/scenes",
+        json={"order_index": 2, "story_phase": "REVEAL", "title": "Second"},
+    ).json()
+
+    # Reorder scenes
+    reorder_res = client.post(
+        f"/api/projects/{proj['id']}/scenes/reorder",
+        json=[{"id": s1["id"], "order_index": 2}, {"id": s2["id"], "order_index": 1}],
+    )
+    assert reorder_res.status_code == 200
+    assert reorder_res.json()[0]["id"] == s2["id"]
+
+    # Upload and replace voiceover asset
+    up = client.post(
+        "/api/assets/upload",
+        data={
+            "project_id": str(proj["id"]),
+            "scene_id": str(s1["id"]),
+            "asset_type": "voiceover",
+            "source_tool": "Manual Mic",
+        },
+        files={"file": ("vo1.mp3", b"old-audio", "audio/mpeg")},
+    ).json()
+
+    rep = client.post(
+        f"/api/assets/{up['id']}/replace",
+        files={"file": ("vo1_v2.mp3", b"new-longer-audio", "audio/mpeg")},
+    )
+    assert rep.status_code == 200
+    assert rep.json()["file_name"] == "vo1_v2.mp3"
+    assert rep.json()["file_size_bytes"] == len(b"new-longer-audio")
+
+
+def test_phase4_subtitles_and_export_job(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+
+    ff = client.get("/api/exports/ffmpeg-status")
+    assert ff.status_code == 200
+    assert "installed" in ff.json()
+
+    proj = client.post(
+        "/api/projects",
+        json={"title": "Export Test", "topic": "Charger", "language": "hi"},
+    ).json()
+    sc = client.post(
+        f"/api/projects/{proj['id']}/scenes",
+        json={
+            "order_index": 1,
+            "story_phase": "DECLARE",
+            "title": "Hook",
+            "narration_text": "क्या आपने कभी सोचा है?",
+            "duration_seconds": 5,
+        },
+    ).json()
+
+    # SRT preview
+    srt = client.get(f"/api/exports/projects/{proj['id']}/subtitles.srt")
+    assert srt.status_code == 200
+    assert "00:00:00,000 --> 00:00:05,000" in srt.text
+    assert "क्या आपने कभी सोचा है?" in srt.text
+
+    # Upload an image so fallback assembly builds full FFmpeg command
+    client.post(
+        "/api/assets/upload",
+        data={
+            "project_id": str(proj["id"]),
+            "scene_id": str(sc["id"]),
+            "asset_type": "image",
+            "source_tool": "Meta AI",
+        },
+        files={"file": ("s1.png", b"fake-img", "image/png")},
+    )
+
+    render_res = client.post(
+        f"/api/exports/projects/{proj['id']}/render",
+        json={
+            "resolution": "1080x1920",
+            "fps": 30,
+            "include_subtitles": True,
+            "bgm_volume": 0.18,
+            "use_images_as_fallback": True,
+        },
+    )
+    assert render_res.status_code == 201
+    job = render_res.json()
+    assert job["subtitle_file_path"].endswith(".srt")
+    assert "ffmpeg" in job["ffmpeg_command"]
+
+    history = client.get(f"/api/exports?project_id={proj['id']}")
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+
+
+def test_phase5_qa_approval_and_phase6_integrations(tmp_path: Path) -> None:
+    client = _make_test_client(tmp_path)
+
+    proj = client.post(
+        "/api/projects",
+        json={"title": "QA Test", "topic": "Battery", "language": "hi"},
+    ).json()
+
+    # QA before scenes/audio -> overall_ready False
+    qa_empty = client.get(f"/api/review/projects/{proj['id']}/qa")
+    assert qa_empty.status_code == 200
+    assert qa_empty.json()["overall_ready"] is False
+
+    # Add scene + image + voiceover
+    sc = client.post(
+        f"/api/projects/{proj['id']}/scenes",
+        json={
+            "order_index": 1,
+            "story_phase": "DECLARE",
+            "title": "Hook",
+            "narration_text": "टेस्ट नैरेशन",
+            "duration_seconds": 5,
+        },
+    ).json()
+    client.post(
+        "/api/assets/upload",
+        data={"project_id": str(proj["id"]), "scene_id": str(sc["id"]), "asset_type": "image"},
+        files={"file": ("s1.png", b"img", "image/png")},
+    )
+    client.post(
+        "/api/assets/upload",
+        data={"project_id": str(proj["id"]), "asset_type": "voiceover"},
+        files={"file": ("vo.mp3", b"aud", "audio/mpeg")},
+    )
+
+    qa_ready = client.get(f"/api/review/projects/{proj['id']}/qa")
+    assert qa_ready.status_code == 200
+    assert qa_ready.json()["overall_ready"] is True
+
+    # Manual approve
+    app_res = client.post(f"/api/review/projects/{proj['id']}/approve")
+    assert app_res.status_code == 200
+    assert app_res.json()["status"] == "approved"
+
+    # Phase 6 integrations list
+    int_res = client.get("/api/integrations")
+    assert int_res.status_code == 200
+    ids = {item["id"] for item in int_res.json()}
+    assert "youtube_data_api" in ids
+    assert "meta_graph_api" in ids
+    assert "meta_ai_web" in ids
+
+
+
+

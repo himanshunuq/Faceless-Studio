@@ -1,0 +1,239 @@
+import type {
+  Asset,
+  AssetType,
+  CharacterProfile,
+  DashboardStats,
+  ExportJob,
+  FfmpegStatus,
+  IntegrationCapability,
+  Project,
+  ProjectStatus,
+  ProviderStatus,
+  QaReport,
+  Scene,
+  StoryPhase,
+  TopicResearchResponse,
+} from "../types/studio";
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Request failed with ${res.status}`);
+  }
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getStats: () => request<DashboardStats>("/api/projects/stats"),
+
+  listProjects: (statusFilter?: ProjectStatus) =>
+    request<Project[]>(
+      statusFilter ? `/api/projects?status_filter=${statusFilter}` : "/api/projects"
+    ),
+
+  createProject: (payload: {
+    title: string;
+    topic: string;
+    language: string;
+    platform_target: string;
+    target_resolution: string;
+    target_fps: number;
+    notes?: string;
+  }) =>
+    request<Project>("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  updateProject: (id: number, payload: Partial<Project>) =>
+    request<Project>(`/api/projects/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProject: (id: number) =>
+    request<void>(`/api/projects/${id}`, { method: "DELETE" }),
+
+  listScenes: (projectId: number) =>
+    request<Scene[]>(`/api/projects/${projectId}/scenes`),
+
+  createScene: (
+    projectId: number,
+    payload: {
+      order_index: number;
+      story_phase: StoryPhase;
+      title: string;
+      narration_text?: string;
+      visual_description?: string;
+      image_prompt?: string;
+      negative_prompt?: string;
+      video_prompt?: string;
+      duration_seconds?: number;
+    }
+  ) =>
+    request<Scene>(`/api/projects/${projectId}/scenes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  listCharacters: () => request<CharacterProfile[]>("/api/characters"),
+
+  createCharacter: (payload: {
+    name: string;
+    description: string;
+    visual_style?: string;
+  }) =>
+    request<CharacterProfile>("/api/characters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  listAssets: (projectId?: number, assetType?: AssetType) => {
+    const params = new URLSearchParams();
+    if (projectId !== undefined) params.set("project_id", String(projectId));
+    if (assetType !== undefined) params.set("asset_type", assetType);
+    const qs = params.toString();
+    return request<Asset[]>(qs ? `/api/assets?${qs}` : "/api/assets");
+  },
+
+  uploadAsset: (formData: FormData) =>
+    request<Asset>("/api/assets/upload", {
+      method: "POST",
+      body: formData,
+    }),
+
+  deleteAsset: (assetId: number) =>
+    request<void>(`/api/assets/${assetId}`, { method: "DELETE" }),
+
+  replaceAsset: (assetId: number, formData: FormData) =>
+    request<Asset>(`/api/assets/${assetId}/replace`, {
+      method: "POST",
+      body: formData,
+    }),
+
+  uploadCharacterReference: (characterId: number, formData: FormData) =>
+    request<CharacterProfile>(`/api/characters/${characterId}/reference-image`, {
+      method: "POST",
+      body: formData,
+    }),
+
+  reorderScenes: (
+    projectId: number,
+    items: { id: number; order_index: number }[]
+  ) =>
+    request<Scene[]>(`/api/projects/${projectId}/scenes/reorder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(items),
+    }),
+
+  getFfmpegStatus: () => request<FfmpegStatus>("/api/exports/ffmpeg-status"),
+
+  listExports: (projectId?: number) =>
+    request<ExportJob[]>(
+      projectId !== undefined
+        ? `/api/exports?project_id=${projectId}`
+        : "/api/exports"
+    ),
+
+  previewSubtitles: async (projectId: number) => {
+    const res = await fetch(`/api/exports/projects/${projectId}/subtitles.srt`);
+    if (!res.ok) throw new Error("Failed to load SRT preview");
+    return res.text();
+  },
+
+  renderVideo: (
+    projectId: number,
+    payload: {
+      resolution: string;
+      fps: number;
+      include_subtitles: boolean;
+      bgm_volume: number;
+      use_images_as_fallback: boolean;
+    }
+  ) =>
+    request<ExportJob>(`/api/exports/projects/${projectId}/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteExport: (exportId: number) =>
+    request<void>(`/api/exports/${exportId}`, { method: "DELETE" }),
+
+  getQaReport: (projectId: number) =>
+    request<QaReport>(`/api/review/projects/${projectId}/qa`),
+
+  approveProject: (projectId: number) =>
+    request<Project>(`/api/review/projects/${projectId}/approve`, {
+      method: "POST",
+    }),
+
+  listIntegrations: () =>
+    request<IntegrationCapability[]>("/api/integrations"),
+
+  updateScene: (projectId: number, sceneId: number, payload: Partial<Scene>) =>
+    request<Scene>(`/api/projects/${projectId}/scenes/${sceneId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getProviderStatus: () => request<ProviderStatus>("/api/ai/provider-status"),
+
+  researchTopics: (payload: {
+    niche: string;
+    language: string;
+    platform_target: string;
+    count: number;
+  }) =>
+    request<TopicResearchResponse>("/api/ai/topics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  generateScript: (
+    projectId: number,
+    payload: {
+      language?: string;
+      tone?: string;
+      target_duration_seconds?: number;
+      custom_instructions?: string;
+    }
+  ) =>
+    request<{ provider_used: string; manual_prompt: string; project: Project }>(
+      `/api/ai/projects/${projectId}/generate-script`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  generateStoryboard: (
+    projectId: number,
+    payload: {
+      character_id?: number | null;
+      scene_count?: number;
+      visual_style?: string;
+      replace_existing?: boolean;
+    }
+  ) =>
+    request<{ provider_used: string; manual_prompt: string; scenes: Scene[] }>(
+      `/api/ai/projects/${projectId}/generate-storyboard`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    ),
+};
