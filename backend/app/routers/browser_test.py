@@ -6,7 +6,13 @@ from app.services.image_generation.browser_manager import (
     get_manual_login_status,
     open_manual_login_session,
 )
-from app.services.image_generation.meta_ai_client import META_AI_URL, MetaAiClient, MetaAiConnectionReport
+from app.services.image_generation.meta_ai_client import (
+    META_AI_URL,
+    MetaAiClient,
+    MetaAiConnectionReport,
+    MetaAiImageGenerationReport,
+    MetaAiImageGenerationRequest,
+)
 
 router = APIRouter(prefix="/api/browser", tags=["browser-connection-test"])
 
@@ -36,3 +42,14 @@ async def manual_login_open() -> dict[str, str | bool]:
 async def manual_login_close() -> dict[str, str | bool]:
     """Close the manual login Chrome session cleanly so connection-test can use the profile."""
     return await close_manual_login_session()
+
+
+@router.post("/meta-ai/generate-image", response_model=MetaAiImageGenerationReport)
+async def generate_single_meta_ai_image(
+    payload: MetaAiImageGenerationRequest,
+) -> MetaAiImageGenerationReport:
+    """Generate and download ONE test image from Meta AI using the authenticated profile."""
+    return await MetaAiClient().generate_single_image(
+        prompt=payload.prompt,
+        timeout_seconds=payload.timeout_seconds,
+    )

@@ -1,11 +1,79 @@
+import base64
 from datetime import datetime, timezone
+import json
 from pathlib import Path
-from pydantic import BaseModel
+import struct
+from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserManager
 
 META_AI_URL = "https://www.meta.ai/"
+
+
+def validate_image_bytes(data: bytes) -> tuple[str, int, int]:
+    """Validate PNG/JPEG/WebP magic bytes and extract (ext, width, height)."""
+    if len(data) < 24:
+        raise ValueError("Downloaded file is too small to be a valid image.")
+
+    # PNG
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        width, height = struct.unpack(">II", data[16:24])
+        return "png", width, height
+
+    # WebP
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return "webp", w, h
+        if chunk == b"VP8L" and len(data) >= 25:
+            bits = int.from_bytes(data[21:25], "little")
+            w = (bits & 0x3FFF) + 1
+            h = ((bits >> 14) & 0x3FFF) + 1
+            return "webp", w, h
+        if chunk == b"VP8 " and len(data) >= 30:
+            w = int.from_bytes(data[26:28], "little") & 0x3FFF
+            h = int.from_bytes(data[28:30], "little") & 0x3FFF
+            return "webp", w, h
+        return "webp", 0, 0
+
+    # JPEG
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                break
+            marker = data[i + 1]
+            i += 2
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack(">HH", data[i + 3 : i + 7])
+                return "jpg", w, h
+            if marker == 0xD9 or marker == 0xDA:
+                break
+            seg_len = struct.unpack(">H", data[i : i + 2])[0]
+            i += seg_len
+        return "jpg", 0, 0
+
+    raise ValueError("Downloaded bytes are not a supported PNG, JPEG, or WebP image.")
+
+
+class MetaAiImageGenerationRequest(BaseModel):
+    prompt: str = Field(..., min_length=3)
+    timeout_seconds: int = Field(default=60, ge=15, le=180)
+
+
+class MetaAiImageGenerationReport(BaseModel):
+    status: str  # completed | failed
+    prompt: str
+    image_path: str = ""
+    metadata_path: str = ""
+    image_format: str = ""
+    width: int = 0
+    height: int = 0
+    file_size_bytes: int = 0
+    error_message: str = ""
 
 
 class MetaAiConnectionReport(BaseModel):
@@ -148,6 +216,189 @@ class MetaAiClient:
                 login_detected=False,
                 prompt_input_detected=False,
                 error_message=str(exc),
+            )
+        finally:
+            await self.browser_manager.close(session)
+
+    async def generate_single_image(
+        self,
+        prompt: str,
+        timeout_seconds: int = 60,
+        output_dir: Path | None = None,
+    ) -> MetaAiImageGenerationReport:
+        """
+        Submit ONE prompt to Meta AI, wait for the generated image, download and validate it.
+        Saves without overwriting existing files under media_storage/output/image_generation_test/.
+        """
+        session = None
+        target_dir = output_dir or (settings.media_root_path / "output" / "image_generation_test")
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            session = await self.browser_manager.connect()
+            page = session.page
+
+            await page.goto(META_AI_URL, wait_until="domcontentloaded", timeout=25000)
+            await page.wait_for_timeout(2500)
+
+            # Locate visible prompt input
+            prompt_loc = None
+            for sel in (
+                'div[contenteditable="true"][role="textbox"]',
+                'textarea[placeholder*="Ask" i]',
+                'textarea[placeholder*="Imagine" i]',
+                'textarea[placeholder*="Describe" i]',
+                'textarea[aria-label]',
+                'div[contenteditable="true"]',
+                "textarea",
+            ):
+                loc = page.locator(sel).first
+                if await loc.count() > 0 and await loc.is_visible():
+                    prompt_loc = loc
+                    break
+
+            if prompt_loc is None:
+                return MetaAiImageGenerationReport(
+                    status="failed",
+                    prompt=prompt,
+                    error_message="Meta AI prompt input not found. Ensure the automation profile is signed in.",
+                )
+
+            # Snapshot existing large image srcs before submission
+            existing_srcs: set[str] = set()
+            imgs_before = page.locator("img")
+            for i in range(await imgs_before.count()):
+                src = await imgs_before.nth(i).get_attribute("src")
+                if src:
+                    existing_srcs.add(src)
+
+            # Enter prompt and submit
+            await prompt_loc.click()
+            await prompt_loc.fill(prompt)
+            await page.wait_for_timeout(300)
+            await prompt_loc.press("Enter")
+
+            # Poll for a newly generated large image
+            new_img_src = ""
+            deadline_ms = timeout_seconds * 1000
+            elapsed_ms = 0
+            poll_interval_ms = 1500
+
+            while elapsed_ms < deadline_ms:
+                await page.wait_for_timeout(poll_interval_ms)
+                elapsed_ms += poll_interval_ms
+
+                body_text = (await page.locator("body").inner_text(timeout=3000)).lower()
+                if any(tok in body_text for tok in ("captcha", "verify you are human")):
+                    return MetaAiImageGenerationReport(
+                        status="failed",
+                        prompt=prompt,
+                        error_message="CAPTCHA detected during image generation.",
+                    )
+                if any(tok in body_text for tok in ("rate limit", "too many requests")):
+                    return MetaAiImageGenerationReport(
+                        status="failed",
+                        prompt=prompt,
+                        error_message="Rate limit reached on Meta AI.",
+                    )
+
+                imgs_now = page.locator("img")
+                count = await imgs_now.count()
+                for i in range(count - 1, -1, -1):
+                    img = imgs_now.nth(i)
+                    src = await img.get_attribute("src") or ""
+                    if not src or src in existing_srcs:
+                        continue
+                    dims = await img.evaluate(
+                        "el => ({w: el.naturalWidth || 0, h: el.naturalHeight || 0})"
+                    )
+                    if dims["w"] >= 256 and dims["h"] >= 256:
+                        new_img_src = src
+                        break
+                if new_img_src:
+                    break
+
+            if not new_img_src:
+                return MetaAiImageGenerationReport(
+                    status="failed",
+                    prompt=prompt,
+                    error_message=f"Timed out after {timeout_seconds}s waiting for a generated image.",
+                )
+
+            # Download image bytes cleanly
+            if new_img_src.startswith("data:image/"):
+                _, b64_part = new_img_src.split(",", 1)
+                raw_bytes = base64.b64decode(b64_part)
+            else:
+                resp = await page.request.get(new_img_src, timeout=20000)
+                if not resp.ok:
+                    return MetaAiImageGenerationReport(
+                        status="failed",
+                        prompt=prompt,
+                        error_message=f"Failed to download generated image (HTTP {resp.status}).",
+                    )
+                raw_bytes = await resp.body()
+
+            ext, width, height = validate_image_bytes(raw_bytes)
+
+            # Never overwrite existing files: find next image_NNN.<ext>
+            seq = 1
+            while True:
+                candidate = target_dir / f"image_{seq:03d}.{ext}"
+                if not candidate.exists():
+                    break
+                seq += 1
+
+            candidate.write_bytes(raw_bytes)
+            file_size = candidate.stat().st_size
+
+            # Save metadata.json (never overwrite previous entries; store list or latest + history)
+            meta_file = target_dir / "metadata.json"
+            entry = {
+                "prompt": prompt,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "status": "completed",
+                "file_name": candidate.name,
+                "file_path": str(candidate),
+                "image_format": ext,
+                "width": width,
+                "height": height,
+                "file_size_bytes": file_size,
+            }
+            existing_meta: list[dict] = []
+            if meta_file.exists():
+                try:
+                    loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, list):
+                        existing_meta = loaded
+                except Exception:
+                    existing_meta = []
+            existing_meta.append(entry)
+            meta_file.write_text(json.dumps(existing_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            rel_img = f"/media/output/image_generation_test/{candidate.name}"
+            rel_meta = "/media/output/image_generation_test/metadata.json"
+            return MetaAiImageGenerationReport(
+                status="completed",
+                prompt=prompt,
+                image_path=rel_img,
+                metadata_path=rel_meta,
+                image_format=ext,
+                width=width,
+                height=height,
+                file_size_bytes=file_size,
+            )
+        except (BrowserConnectionError, ValueError) as exc:
+            return MetaAiImageGenerationReport(
+                status="failed",
+                prompt=prompt,
+                error_message=str(exc),
+            )
+        except Exception as exc:
+            return MetaAiImageGenerationReport(
+                status="failed",
+                prompt=prompt,
+                error_message=f"Image generation failed: {exc}",
             )
         finally:
             await self.browser_manager.close(session)

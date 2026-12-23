@@ -1300,6 +1300,164 @@ def test_manual_login_profile_lock_and_endpoints(tmp_path: Path, monkeypatch) ->
     assert close_res.json()["session_open"] is False
 
 
+def test_meta_ai_single_image_generation_mocked(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import json
+    import struct
+    import zlib
+    import pytest
+    from app.services.image_generation.browser_manager import BrowserSession
+    from app.services.image_generation.meta_ai_client import MetaAiClient, validate_image_bytes
+
+    def _make_valid_png(w: int = 512, h: int = 512) -> bytes:
+        sig = b"\x89PNG\r\n\x1a\n"
+        ihdr_data = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        ihdr = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data))
+        iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND"))
+        return sig + ihdr + iend
+
+    # 1. File validation
+    ext, w, h = validate_image_bytes(_make_valid_png(512, 768))
+    assert (ext, w, h) == ("png", 512, 768)
+    with pytest.raises(ValueError):
+        validate_image_bytes(b"not-an-image-at-all-bytes")
+
+    # 2. Mocked Playwright page for prompt submission -> image detection -> download
+    valid_png = _make_valid_png(512, 512)
+
+    class FakeResp:
+        def __init__(self, ok: bool, status: int, body: bytes):
+            self.ok = ok
+            self.status = status
+            self._body = body
+
+        async def body(self) -> bytes:
+            return self._body
+
+    class FakeRequest:
+        def __init__(self, ok: bool = True, status: int = 200, body: bytes = valid_png):
+            self._ok = ok
+            self._status = status
+            self._body = body
+
+        async def get(self, url: str, timeout: int = 20000):
+            return FakeResp(self._ok, self._status, self._body)
+
+    class FakeImgElem:
+        def __init__(self, src: str, w: int, h: int):
+            self._src = src
+            self._w = w
+            self._h = h
+
+        async def get_attribute(self, name: str):
+            return self._src if name == "src" else None
+
+        async def evaluate(self, script: str):
+            return {"w": self._w, "h": self._h}
+
+    class FakeImgList:
+        def __init__(self, items: list[FakeImgElem]):
+            self._items = items
+
+        async def count(self) -> int:
+            return len(self._items)
+
+        def nth(self, idx: int):
+            return self._items[idx]
+
+    class FakeTextbox:
+        def __init__(self, page):
+            self._page = page
+            self.first = self
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self) -> bool:
+            return True
+
+        async def click(self):
+            return None
+
+        async def fill(self, text: str):
+            self._page.submitted_prompt = text
+
+        async def press(self, key: str):
+            self._page.submitted = True
+
+    class FakeBody:
+        async def inner_text(self, timeout: int = 3000) -> str:
+            return "Meta AI"
+
+    class FakeGenPage:
+        def __init__(self, download_ok: bool = True):
+            self.submitted_prompt = ""
+            self.submitted = False
+            self.request = FakeRequest(ok=download_ok, status=200 if download_ok else 500, body=valid_png)
+
+        async def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: int = 25000):
+            return None
+
+        async def wait_for_timeout(self, ms: int):
+            return None
+
+        def locator(self, selector: str):
+            if selector == "body":
+                return FakeBody()
+            if selector == "img":
+                if self.submitted:
+                    return FakeImgList([FakeImgElem("https://cdn.meta.ai/generated_1.png", 512, 512)])
+                return FakeImgList([])
+            return FakeTextbox(self)
+
+        def is_closed(self) -> bool:
+            return False
+
+        async def close(self):
+            return None
+
+    class FakeMgr:
+        def __init__(self, page):
+            self._page = page
+
+        async def connect(self):
+            return BrowserSession(playwright=None, context=None, page=self._page, mode="persistent_profile", owns_browser=False)
+
+        async def close(self, session):
+            return None
+
+    out_dir = tmp_path / "img_out"
+    res1 = asyncio.run(
+        MetaAiClient(FakeMgr(FakeGenPage(download_ok=True))).generate_single_image(
+            "Cute yellow-blue songbird", timeout_seconds=15, output_dir=out_dir
+        )
+    )
+    assert res1.status == "completed"
+    assert res1.width == 512 and res1.height == 512
+    assert (out_dir / "image_001.png").is_file()
+    meta = json.loads((out_dir / "metadata.json").read_text())
+    assert len(meta) == 1 and meta[0]["file_name"] == "image_001.png"
+
+    # Second run must not overwrite image_001.png
+    res2 = asyncio.run(
+        MetaAiClient(FakeMgr(FakeGenPage(download_ok=True))).generate_single_image(
+            "Second prompt", timeout_seconds=15, output_dir=out_dir
+        )
+    )
+    assert res2.status == "completed"
+    assert (out_dir / "image_002.png").is_file()
+
+    # 3. Download failure -> failed status
+    fail_dl = asyncio.run(
+        MetaAiClient(FakeMgr(FakeGenPage(download_ok=False))).generate_single_image(
+            "Fail dl", timeout_seconds=15, output_dir=out_dir
+        )
+    )
+    assert fail_dl.status == "failed"
+    assert "HTTP 500" in fail_dl.error_message
+
+
+
 
 
 
