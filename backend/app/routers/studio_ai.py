@@ -20,7 +20,13 @@ from app.schemas import (
     TopicResearchRequest,
     TopicResearchResponse,
 )
-from app.services.agents import ContentScriptAgent, ImagePromptAgent, ResearchAgent, ScenePlanningAgent
+from app.services.agents import (
+    AnimationPromptAgent,
+    ContentScriptAgent,
+    ImagePromptAgent,
+    ResearchAgent,
+    ScenePlanningAgent,
+)
 from app.services.providers.gemini_service import shared_gemini_service
 from app.services.providers.text_providers import get_active_text_provider
 
@@ -174,8 +180,11 @@ async def generate_project_storyboard(
         scene_dicts, img_used = await ImagePromptAgent().enrich_storyboard(
             scene_dicts, handoff_model, payload.visual_style
         )
-        if img_used.startswith("gemini") and used == "gemini":
-            used = "gemini (Agent 3 + Agent 4)"
+        scene_dicts, anim_used = await AnimationPromptAgent().enrich_storyboard(
+            scene_dicts, handoff_model
+        )
+        if used == "gemini" and img_used == "gemini" and anim_used == "gemini":
+            used = "gemini (Agent 3 + Agent 4 + Agent 5)"
     else:
         if not payload.use_legacy_if_no_handoff:
             raise HTTPException(

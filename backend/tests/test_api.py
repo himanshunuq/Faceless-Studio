@@ -810,6 +810,80 @@ def test_agent4_image_prompt_identity_locking_and_validation(monkeypatch) -> Non
         asyncio.run(ImagePromptAgent().enrich_storyboard(bad_obj_scenes, handoff))
 
 
+def test_agent5_animation_prompt_continuity_and_validation(monkeypatch) -> None:
+    import asyncio
+    import pytest
+    from app.services.agents import (
+        AnimationPromptAgent,
+        ImagePromptAgent,
+        REQUIRED_PHASES,
+        ScenePlanningAgent,
+    )
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    fb = fallback_story_script_payload(
+        "लालची कौवा और सुनहरे अंडे का सच",
+        "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "सस्पेंस और लालच का परिणाम",
+        "hi",
+        38,
+    )
+    handoff = fb["handoff"]
+
+    async def mock_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_none)
+    scenes, _, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    scenes, _ = asyncio.run(ImagePromptAgent().enrich_storyboard(scenes, handoff))
+    orig_durations = [s["duration_seconds"] for s in scenes]
+
+    async def mock_anim(agent_name: str, prompt: str):
+        return [
+            {
+                "order_index": i + 1,
+                "start_pose": f"Opening pose {i + 1}",
+                "character_movement": f"Expressive movement {i + 1}",
+                "object_motion": f"Object behavior {i + 1}",
+                "environmental_motion": "Gentle breeze in forest",
+                "camera_movement": "Smooth push-in with ease-out",
+                "motion_pacing": "Balanced",
+                "end_pose": f"Ending pose {i + 1}",
+                "transition_continuity": "Clean cut to next beat",
+            }
+            for i in range(6)
+        ], "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_anim)
+    animated, anim_src = asyncio.run(AnimationPromptAgent().enrich_storyboard(scenes, handoff))
+    assert anim_src == "gemini"
+
+    for idx, sc in enumerate(animated):
+        assert sc["story_phase"] == REQUIRED_PHASES[idx]
+        assert sc["duration_seconds"] == orig_durations[idx]
+        assert sc["video_prompt"] != ""
+        assert f"{orig_durations[idx]} seconds" in sc["video_prompt"]
+        assert sc["start_pose"] != ""
+        assert sc["end_pose"] != ""
+
+    # Character & object presence/absence checks
+    assert "कालू कौवा" in animated[2]["video_prompt"]
+    assert "टुनटुन" not in animated[2]["video_prompt"]  # Absent in Scene 3
+    assert "sky-blue head crest" in animated[3]["video_prompt"]
+    assert "No story object present in frame" in animated[3]["video_prompt"]  # Absent in Scene 4
+    assert "melts into sticky sweet fruit juice" in animated[4]["video_prompt"]  # Object physics in BUILD
+    assert "sky-blue head crest" in animated[5]["video_prompt"]
+    assert "crooked tail feather" in animated[5]["video_prompt"]
+
+    # Undefined character_id raises ValueError
+    bad = [dict(scenes[0])]
+    bad[0]["character_ids"] = ["unknown_char"]
+    with pytest.raises(ValueError, match="undefined character_id"):
+        asyncio.run(AnimationPromptAgent().enrich_storyboard(bad, handoff))
+
+
+
 
 
 

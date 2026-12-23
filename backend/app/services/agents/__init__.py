@@ -620,6 +620,70 @@ class ImagePromptAgent:
         return enriched_scenes, source
 
 
+_DEFAULT_PHASE_ANIMATIONS: dict[str, dict[str, str]] = {
+    "DECLARE": {
+        "start_pose": "Protagonist peeking cautiously behind foreground foliage",
+        "character_movement": "Subtle curious head tilt, blinking expressive eyes, gentle wing shift",
+        "object_motion": "Soft warm golden glow pulsing steadily on the resting object",
+        "environmental_motion": "Light breeze rustling leaves and floating forest dust motes",
+        "camera_movement": "Slow smooth push-in with gentle ease-out",
+        "motion_pacing": "Calm, mysterious, gentle buildup",
+        "end_pose": "Protagonist leaning forward with wide wonder-filled eyes",
+        "transition_continuity": "Matches close inspection framing of next scene",
+    },
+    "ASSESSMENT": {
+        "start_pose": "Protagonist crouched close beside the object",
+        "character_movement": "Thoughtful head tilt, subtle beak sniff, expressive eye darts",
+        "object_motion": "Dew droplets shimmering subtly on the smooth textured surface",
+        "environmental_motion": "Soft morning sunbeams shifting across moss",
+        "camera_movement": "Slow macro arc around the object with smooth easing",
+        "motion_pacing": "Measured, curious inspection",
+        "end_pose": "Protagonist looking puzzled while stepping back slightly",
+        "transition_continuity": "Sets up space for sudden swoop in next scene",
+    },
+    "ISOLATE": {
+        "start_pose": "Antagonist perched alertly on high branch with greedy grin",
+        "character_movement": "Rapid wing beats, decisive swoop downward, beak snapping shut on object",
+        "object_motion": "Object lifted briskly into the air inside antagonist's beak",
+        "environmental_motion": "Leaves fluttering from sudden wing downdraft",
+        "camera_movement": "Fast dynamic tracking pan following the swoop with crisp ease-out",
+        "motion_pacing": "Brisk, energetic, sudden action",
+        "end_pose": "Antagonist banking away through trees clutching the object",
+        "transition_continuity": "Leaves empty spot below for protagonist's return",
+    },
+    "PROCESS": {
+        "start_pose": "Protagonist landing beside the empty spot with shocked expression",
+        "character_movement": "Quick head turns scanning ground, determined eye squint, brisk takeoff",
+        "object_motion": "No story object present; fallen black feather flutters slightly in breeze",
+        "environmental_motion": "Gentle wind stirring grass and scent-trail sparkles",
+        "camera_movement": "Eye-level medium shot transitioning into smooth forward tracking",
+        "motion_pacing": "Urgent, focused, investigative",
+        "end_pose": "Protagonist flying purposefully along the forest trail",
+        "transition_continuity": "Leads directly to antagonist in sunlit clearing",
+    },
+    "BUILD": {
+        "start_pose": "Antagonist holding the object under direct morning sunlight",
+        "character_movement": "Wide panicked eyes, frantic wing flaps as feathers stick together",
+        "object_motion": "Golden outer coating melts gradually under sunlight into sticky sweet juice",
+        "environmental_motion": "Intense warm sunbeams intensifying across canopy",
+        "camera_movement": "Slow tense push-in tightening on the melting object and struggling wings",
+        "motion_pacing": "Rising comedic tension accelerating as wings stick",
+        "end_pose": "Antagonist off-balance with wings glued by sticky fruit juice",
+        "transition_continuity": "Carries directly into comedic spinning reveal",
+    },
+    "REVEAL": {
+        "start_pose": "Protagonist perched on branch looking down as antagonist wobbles",
+        "character_movement": "Protagonist giggles heartily; antagonist spins helplessly in sticky fruit",
+        "object_motion": "Sticky melted fruit remains adhered to antagonist's feathers",
+        "environmental_motion": "Warm cheerful sunbeams and gentle leaf sway",
+        "camera_movement": "Balanced two-shot with subtle pull-back and soft ease-out",
+        "motion_pacing": "Playful, upbeat, satisfying comedic payoff",
+        "end_pose": "Protagonist smiling warmly while antagonist sits dizzy and defeated",
+        "transition_continuity": "Clean final hold for Short loop/ending",
+    },
+}
+
+
 class AnimationPromptAgent:
     name = "animation_prompt_agent"
 
@@ -635,6 +699,126 @@ class AnimationPromptAgent:
             {"video_prompt": f"Smooth cinematic push-in with subtle particle motion, {duration_seconds} seconds"},
             f"fallback ({status})",
         )
+
+    async def enrich_storyboard(
+        self,
+        scenes: list[dict],
+        handoff: StoryHandoffPayload | dict,
+    ) -> tuple[list[dict], str]:
+        """
+        Convert enriched Agent 4 scenes into detailed, duration-locked animation prompts.
+        Preserves Agent 3 durations, character identities, and object physics.
+        """
+        import json as _json
+
+        handoff_model = (
+            handoff if isinstance(handoff, StoryHandoffPayload) else StoryHandoffPayload.model_validate(handoff)
+        )
+        char_map = {c.character_id: c for c in handoff_model.characters}
+        obj_map = {o.object_id: o for o in handoff_model.objects}
+
+        for idx, sc in enumerate(scenes, start=1):
+            for cid in sc.get("character_ids") or []:
+                if cid not in char_map:
+                    raise ValueError(f"Scene {idx} references undefined character_id: '{cid}'")
+            for oid in sc.get("object_ids") or []:
+                if oid not in obj_map:
+                    raise ValueError(f"Scene {idx} references undefined object_id: '{oid}'")
+
+        compact = [
+            {
+                "order_index": sc.get("order_index", idx),
+                "story_phase": sc.get("story_phase"),
+                "duration_seconds": sc.get("duration_seconds"),
+                "character_ids": sc.get("character_ids", []),
+                "object_ids": sc.get("object_ids", []),
+                "character_actions": sc.get("character_actions"),
+                "camera_angle": sc.get("camera_angle"),
+                "image_prompt": sc.get("image_prompt", "")[:350],
+            }
+            for idx, sc in enumerate(scenes, start=1)
+        ]
+        prompt = (
+            f"Generate image-to-video animation specs for {len(scenes)} scenes, preserving each scene's image and duration_seconds.\n"
+            "Animate ONLY characters in character_ids and objects in object_ids (never animate absent characters/objects).\n"
+            f"Scenes:\n{_json.dumps(compact, ensure_ascii=False, indent=2)}\n\n"
+            "Return strict JSON array (one per scene) with keys: order_index, start_pose, character_movement, "
+            "object_motion, environmental_motion, camera_movement, motion_pacing, end_pose, transition_continuity."
+        )
+        parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
+        if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list):
+            parsed = parsed["scenes"]
+
+        anim_by_order: dict[int, dict] = {}
+        source = "gemini" if isinstance(parsed, list) and parsed else f"fallback ({status})"
+        if isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict) and item.get("order_index") is not None:
+                    anim_by_order[int(item["order_index"])] = item
+
+        enriched: list[dict] = []
+        for idx, sc in enumerate(scenes, start=1):
+            updated = dict(sc)
+            order_idx = int(updated.get("order_index", idx))
+            phase_raw = updated.get("story_phase", "DECLARE")
+            phase = phase_raw.value if hasattr(phase_raw, "value") else str(phase_raw)
+            dur = int(updated.get("duration_seconds", 5))
+            c_ids = list(updated.get("character_ids") or [])
+            o_ids = list(updated.get("object_ids") or [])
+
+            defaults = _DEFAULT_PHASE_ANIMATIONS.get(phase, _DEFAULT_PHASE_ANIMATIONS["DECLARE"])
+            gem = anim_by_order.get(order_idx, {})
+
+            start_pose = str(gem.get("start_pose") or defaults["start_pose"]).strip()
+            char_move = str(gem.get("character_movement") or defaults["character_movement"]).strip()
+            obj_move = (
+                str(gem.get("object_motion") or defaults["object_motion"]).strip()
+                if o_ids
+                else "No story object present in frame"
+            )
+            env_move = str(gem.get("environmental_motion") or defaults["environmental_motion"]).strip()
+            cam_move = str(gem.get("camera_movement") or defaults["camera_movement"]).strip()
+            pacing = str(gem.get("motion_pacing") or defaults["motion_pacing"]).strip()
+            end_pose = str(gem.get("end_pose") or defaults["end_pose"]).strip()
+            trans = str(gem.get("transition_continuity") or defaults["transition_continuity"]).strip()
+
+            # Enforce visible character identity & object physics lock
+            char_lock = "; ".join(
+                f"{char_map[cid].name} ({char_map[cid].distinguishing_features})" for cid in c_ids
+            )
+            obj_lock = "; ".join(
+                f"{obj_map[oid].name} ({obj_map[oid].size}"
+                + (f", {obj_map[oid].transformation_rules}" if phase in ("BUILD", "REVEAL") and obj_map[oid].transformation_rules else "")
+                + ")"
+                for oid in o_ids
+            )
+
+            parts = [
+                f"Preserve Agent 4 frame. Duration: {dur} seconds.",
+                f"Start Pose: {start_pose}.",
+            ]
+            if char_lock:
+                parts.append(f"Visible Characters: {char_lock}. Character Motion: {char_move}.")
+            if obj_lock:
+                parts.append(f"Object Physics ({obj_lock}): {obj_move}.")
+            else:
+                parts.append(f"Object Motion: {obj_move}.")
+            parts.extend([
+                f"Environment: {env_move}.",
+                f"Camera: {cam_move}.",
+                f"Pacing: {pacing}.",
+                f"End Pose: {end_pose}.",
+                f"Transition: {trans}.",
+            ])
+
+            updated["start_pose"] = start_pose
+            updated["end_pose"] = end_pose
+            updated["camera_movement"] = cam_move
+            updated["motion_pacing"] = pacing
+            updated["video_prompt"] = " ".join(parts)
+            enriched.append(updated)
+
+        return enriched, source
 
 
 class QualityControlAgent:

@@ -348,6 +348,10 @@ class PlannedScene(BaseModel):
     image_prompt: str = ""
     negative_prompt: str = ""
     video_prompt: str = ""
+    start_pose: str = ""
+    end_pose: str = ""
+    camera_movement: str = ""
+    motion_pacing: str = ""
     duration_seconds: int = Field(..., ge=1, le=30)
 
 
