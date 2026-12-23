@@ -1198,14 +1198,32 @@ def test_browser_manager_and_meta_ai_connection_mocked(tmp_path: Path, monkeypat
     assert ok_report.prompt_input_detected is True
     assert ok_report.screenshot_path.startswith("/media/debug/")
 
-    # 3. Mocked CAPTCHA detection
+    # 3. False positive check: generic "something went wrong" text when prompt IS visible -> NOT page_error
+    fp_report = asyncio.run(
+        MetaAiClient(
+            FakeManager(FakePage("Ask Meta AI | something went wrong in background toast", has_login=False, has_prompt=True))
+        ).inspect_connection()
+    )
+    assert fp_report.prompt_input_detected is True
+    assert fp_report.access_restriction_detected is False
+    assert fp_report.restriction_type == ""
+    assert "usable" in fp_report.diagnostic_reason
+
+    # 4. Genuine page_error when prompt is unavailable
+    err_report = asyncio.run(
+        MetaAiClient(FakeManager(FakePage("This page isn't available", has_login=False, has_prompt=False))).inspect_connection()
+    )
+    assert err_report.access_restriction_detected is True
+    assert err_report.restriction_type == "page_error"
+
+    # 5. Mocked CAPTCHA detection
     cap_report = asyncio.run(
         MetaAiClient(FakeManager(FakePage("Please verify you are human (CAPTCHA)", has_login=True, has_prompt=False))).inspect_connection()
     )
     assert cap_report.access_restriction_detected is True
     assert cap_report.restriction_type == "captcha"
 
-    # 4. Endpoint test with mocked MetaAiClient
+    # 6. Endpoint test with mocked MetaAiClient
     async def mock_inspect(self, timeout_ms: int = 20000):
         return ok_report
 

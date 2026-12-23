@@ -17,6 +17,7 @@ class MetaAiConnectionReport(BaseModel):
     prompt_input_selector: str = ""
     access_restriction_detected: bool = False
     restriction_type: str = ""
+    diagnostic_reason: str = ""
     error_message: str = ""
     screenshot_path: str = ""
 
@@ -68,21 +69,6 @@ class MetaAiClient:
             await page.screenshot(path=str(shot_file), full_page=False)
             screenshot_rel = f"/media/debug/{shot_file.name}"
 
-            # Inspect visible text for CAPTCHA / rate limit / errors
-            body_text = (await page.locator("body").inner_text(timeout=5000)).lower()
-            if any(tok in body_text for tok in ("captcha", "verify you are human", "security check")):
-                restriction_detected = True
-                restriction_type = "captcha"
-                error_msg = "CAPTCHA or human verification detected on Meta AI. Manual intervention required."
-            elif any(tok in body_text for tok in ("rate limit", "too many requests", "try again later")):
-                restriction_detected = True
-                restriction_type = "rate_limit"
-                error_msg = "Rate limit notice detected on Meta AI."
-            elif any(tok in body_text for tok in ("something went wrong", "this page isn't available", "access denied")):
-                restriction_detected = True
-                restriction_type = "page_error"
-                error_msg = "Meta AI returned an error or access restriction page."
-
             # Detect login state
             login_buttons = page.locator(
                 "button:has-text('Log in'), button:has-text('Sign in'), a:has-text('Log in'), button:has-text('Continue with')"
@@ -107,13 +93,39 @@ class MetaAiClient:
                     prompt_selector = sel
                     break
 
-            if not prompt_detected and not error_msg:
+            # Inspect visible text for explicit CAPTCHA / rate limit / blocking errors
+            body_text = (await page.locator("body").inner_text(timeout=5000)).lower()
+            diagnostic_reason = ""
+
+            if any(tok in body_text for tok in ("captcha", "verify you are human", "security check")):
+                restriction_detected = True
+                restriction_type = "captcha"
+                error_msg = "CAPTCHA or human verification detected on Meta AI. Manual intervention required."
+                diagnostic_reason = "Explicit CAPTCHA or human-verification prompt detected in visible page text."
+            elif any(tok in body_text for tok in ("rate limit", "too many requests")) and not prompt_detected:
+                restriction_detected = True
+                restriction_type = "rate_limit"
+                error_msg = "Rate limit notice detected on Meta AI."
+                diagnostic_reason = "Rate-limit text detected and prompt input is unavailable."
+            elif any(tok in body_text for tok in ("access denied", "this page isn't available", "something went wrong")) and not prompt_detected:
+                restriction_detected = True
+                restriction_type = "page_error"
+                error_msg = "Meta AI returned a blocking error or access restriction page."
+                diagnostic_reason = "Blocking error/restriction text detected and no usable prompt input was found."
+            elif not prompt_detected:
                 if has_login_cta:
                     restriction_detected = True
                     restriction_type = "login_required"
                     error_msg = "Meta AI login required before prompt input is available. Sign in manually in the automation profile."
+                    diagnostic_reason = "Login CTA is visible and prompt input is unavailable."
                 else:
                     error_msg = "Meta AI loaded, but prompt input element was not found."
+                    diagnostic_reason = "No blocking error text found, but none of the prompt input selectors were visible."
+            else:
+                diagnostic_reason = (
+                    f"Meta AI page is usable: prompt input '{prompt_selector}' is visible"
+                    + (" (authenticated)." if login_detected else " (login CTA also present).")
+                )
 
             return MetaAiConnectionReport(
                 browser_connected=browser_connected,
@@ -124,6 +136,7 @@ class MetaAiClient:
                 prompt_input_selector=prompt_selector,
                 access_restriction_detected=restriction_detected,
                 restriction_type=restriction_type,
+                diagnostic_reason=diagnostic_reason,
                 error_message=error_msg,
                 screenshot_path=screenshot_rel,
             )
