@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import uuid
 from fastapi import HTTPException
@@ -334,9 +335,11 @@ class ImageGenerationManager:
                     continue
 
                 scene_num = int(scene["scene_number"])
+                story_dir = settings.media_root_path / "output" / story_slug
                 scene_dir_name = f"scene_{scene_num:02d}"
-                scene_dir = settings.media_root_path / "output" / story_slug / scene_dir_name
+                scene_dir = story_dir / scene_dir_name
                 url_prefix = f"/media/output/{story_slug}/{scene_dir_name}"
+                file_prefix = f"scene_{scene_num:02d}"
                 prompt_text = _format_meta_ai_prompt(scene["image_prompt"])
 
                 scene["status"] = "running"
@@ -376,6 +379,13 @@ class ImageGenerationManager:
                     )
 
                     if report.status == "completed":
+                        if report.image_path.startswith("/media/"):
+                            src_disk = (settings.media_root_path / report.image_path.removeprefix("/media/")).resolve()
+                            if src_disk.is_file():
+                                ext = report.image_format or src_disk.suffix.lstrip(".")
+                                flat_target = story_dir / f"{file_prefix}.{ext}"
+                                if not flat_target.exists():
+                                    shutil.copy2(src_disk, flat_target)
                         scene["status"] = "completed"
                         scene["image_url"] = report.image_path
                         scene["metadata_url"] = report.metadata_path
@@ -417,7 +427,7 @@ class ImageGenerationManager:
                     scene["updated_at"] = _utcnow_iso()
                     # Save failed scene metadata atomically
                     atomic_write_json(
-                        scene_dir / "metadata.json",
+                        story_dir / f"{file_prefix}_failed.json",
                         [
                             {
                                 "scene_id": scene.get("scene_id"),

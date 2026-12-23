@@ -5,9 +5,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
-from app.models import BulkImageJob, BulkVideoJob
+from app.models import BulkImageJob
 from app.routers import assets, browser_test, bulk_images, bulk_videos, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
 from app.seed import seed_initial_data
+from app.services.video_generation.video_generation_manager import recover_interrupted_video_jobs
 
 
 @asynccontextmanager
@@ -24,12 +25,7 @@ async def lifespan(_: FastAPI):
             j.error_message = "Interrupted by backend restart; ready to resume."
         if interrupted:
             db.commit()
-        interrupted_videos = db.query(BulkVideoJob).filter(BulkVideoJob.status == "running").all()
-        for vj in interrupted_videos:
-            vj.status = "paused"
-            vj.error_message = "Interrupted by backend restart; use download-only recovery or approve-retry."
-        if interrupted_videos:
-            db.commit()
+        recover_interrupted_video_jobs(db)
     yield
 
 

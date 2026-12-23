@@ -6,16 +6,19 @@ from typing import Literal
 
 
 FLOW_URL = "https://labs.google/fx/tools/flow"
+FLOW_ALLOWED_EDITOR_PATH_PREFIXES = ("/fx/tools/flow", "/project/")
+FLOW_NON_EDITOR_PATH_PREFIXES = ("/about", "/pricing", "/faq", "/terms", "/privacy")
 
 PROMPT_SELECTORS = [
-    "textarea",
+    "div[role='textbox'][aria-label='What do you want to create?']",
     "[contenteditable='true'][role='textbox']",
     "[role='textbox']",
+    "textarea",
 ]
 
 GENERATE_BUTTON_SELECTORS = [
+    "button[aria-label='Start generation']",
     "button:has-text('Generate')",
-    "button:has-text('Create')",
     "button[aria-label*='Generate' i]",
     "button[aria-label*='Submit' i]",
 ]
@@ -38,6 +41,23 @@ class FlowPreSubmitError(RuntimeError):
 
 class FlowPostSubmitUncertainError(RuntimeError):
     """Raised when an error or timeout occurs AFTER clicking Generate (credits may have been spent)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        flow_project_url: str = "",
+        generated_video_url: str = "",
+        video_url_type: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.flow_project_url = flow_project_url
+        self.generated_video_url = generated_video_url
+        self.video_url_type = video_url_type
+
+
+class FlowDownloadError(RuntimeError):
+    """Raised when video generation SUCCEEDED (output detected) but downloading/validating bytes failed."""
 
     def __init__(
         self,
@@ -166,16 +186,111 @@ class GoogleFlowClient:
             }"""
         )
 
+    def _validate_editor_url(self, url: str) -> None:
+        """
+        Verify the browser landed on an authenticated Google Flow editor route
+        (e.g. flow.google.com/project/<id> or labs.google/fx/tools/flow),
+        and reject marketing/login pages like flow.google.com/about.
+        """
+        from urllib.parse import urlparse
+
+        parsed = urlparse((url or "").strip())
+        host = (parsed.netloc or "").lower()
+        path = (parsed.path or "").lower()
+
+        if "accounts.google.com" in host:
+            raise FlowPreSubmitError(
+                "Google Flow redirected to Google Sign-In. Please authenticate the browser profile first."
+            )
+        if any(path.startswith(prefix) for prefix in FLOW_NON_EDITOR_PATH_PREFIXES):
+            raise FlowPreSubmitError(
+                f"Google Flow redirected to non-editor page '{url}'. Please sign in to access the Flow editor."
+            )
+        if not any(path.startswith(prefix) for prefix in FLOW_ALLOWED_EDITOR_PATH_PREFIXES):
+            raise FlowPreSubmitError(
+                f"Unverified Google Flow URL '{url}' is not a recognized editor route."
+            )
+
     async def _check_auth_or_captcha(self, page) -> None:
+        self._validate_editor_url(page.url or "")
         text = (await page.evaluate("() => document.body ? document.body.innerText.slice(0, 2000) : ''")) or ""
         low = text.lower()
         if any(tok in low for tok in ("verify you are human", "captcha", "recaptcha")):
             raise FlowPreSubmitError("CAPTCHA / human verification detected on Google Flow. Please solve it manually.")
-        if "sign in" in low and "labs.google" in (page.url or "").lower():
+        if "sign in" in low and ("labs.google" in (page.url or "").lower() or "flow.google.com" in (page.url or "").lower()):
             # Only raise if prompt box is not available
             prompt_box = await self._find_first_visible(page, PROMPT_SELECTORS, timeout_ms=1500)
             if prompt_box is None:
                 raise FlowPreSubmitError("Google Flow login required. Please sign in to the automation browser profile.")
+
+    async def _configure_low_credit_settings(self, page) -> None:
+        """Select Video + Frames + 9:16 + 360p + x1 (5 credits) in the Flow Settings popover."""
+        trigger = page.locator("button[aria-label='Settings trigger']").first
+        if await trigger.count() == 0:
+            return
+        try:
+            await trigger.click()
+            await asyncio.sleep(0.5)
+            for label in ("Video", "Frames", "9:16", "360p", "x1"):
+                opt = page.locator(f"button:has-text('{label}')").first
+                if await opt.count() > 0 and await opt.is_visible():
+                    await opt.click()
+                    await asyncio.sleep(0.2)
+            # Close settings popover
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.3)
+        except Exception:
+            pass
+
+    async def _upload_scene_image(self, page, img_file: Path) -> None:
+        """Upload scene image into Google Flow Start frame / prompt box."""
+        # 1. Direct file input if already present
+        file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
+        if await file_input.count() > 0:
+            await file_input.set_input_files(str(img_file))
+            await asyncio.sleep(1.5)
+            return
+
+        # 2. Open Start frame / Add ingredients picker
+        opened = False
+        for opener_sel in (
+            "button:has-text('Start')",
+            "button[aria-label='Add ingredients to the prompt box']",
+            "button[aria-label='Add media menu']",
+        ):
+            loc = page.locator(opener_sel).first
+            if await loc.count() > 0 and await loc.is_visible():
+                await loc.click()
+                await asyncio.sleep(0.8)
+                opened = True
+                break
+
+        if not opened:
+            raise FlowPreSubmitError(
+                "Google Flow image upload trigger not found; cannot upload required scene image."
+            )
+
+        # Check if file input appeared inside modal
+        file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
+        if await file_input.count() > 0:
+            await file_input.set_input_files(str(img_file))
+            await asyncio.sleep(2.0)
+        else:
+            upload_btn = page.locator("button:has-text('Upload media'), button:has-text('Upload')").first
+            if await upload_btn.count() == 0:
+                raise FlowPreSubmitError(
+                    "Google Flow file input element not found; cannot upload required scene image."
+                )
+            async with page.expect_file_chooser(timeout=10000) as fc_info:
+                await upload_btn.click()
+            fc = await fc_info.value
+            await fc.set_files(str(img_file))
+            await asyncio.sleep(2.5)
+
+        add_to_prompt = page.locator("button:has-text('Add to prompt')").first
+        if await add_to_prompt.count() > 0 and await add_to_prompt.is_visible():
+            await add_to_prompt.click()
+            await asyncio.sleep(0.8)
 
     async def generate_scene_video(
         self,
@@ -183,25 +298,28 @@ class GoogleFlowClient:
         prompt: str,
         image_path: str = "",
         timeout_seconds: int = 180,
+        on_stage=None,
+        project_url: str = "",
     ) -> FlowGenerationResult:
         """
         Submit a single scene to Google Flow and immediately capture the resulting video bytes.
 
         Pre-submit errors raise FlowPreSubmitError.
-        Any error/timeout AFTER clicking Generate raises FlowPostSubmitUncertainError
-        so callers NEVER auto-retry and double-spend credits.
+        Post-submit uncertainty raises FlowPostSubmitUncertainError.
+        Post-generation download failures raise FlowDownloadError (preserving generated state).
         """
         try:
-            await page.goto(FLOW_URL, wait_until="domcontentloaded", timeout=30000)
+            target_url = (project_url or "").strip() or FLOW_URL
+            await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+            await asyncio.sleep(2.5)
             await self._check_auth_or_captcha(page)
+            await self._configure_low_credit_settings(page)
 
             if image_path:
                 img_file = Path(image_path)
-                if img_file.is_file():
-                    file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
-                    if await file_input.count() > 0:
-                        await file_input.set_input_files(str(img_file))
-                        await asyncio.sleep(1.0)
+                if not img_file.is_file():
+                    raise FlowPreSubmitError(f"Input image not found at '{img_file}'.")
+                await self._upload_scene_image(page, img_file)
 
             prompt_box = await self._find_first_visible(page, PROMPT_SELECTORS, timeout_ms=8000)
             if prompt_box is None:
@@ -214,6 +332,8 @@ class GoogleFlowClient:
             gen_btn = await self._find_first_visible(page, GENERATE_BUTTON_SELECTORS, timeout_ms=5000)
             if gen_btn is None:
                 raise FlowPreSubmitError("Google Flow Generate button not found.")
+            if not await gen_btn.is_enabled():
+                raise FlowPreSubmitError("Google Flow Generate button is disabled; prompt or image may be incomplete.")
 
             await gen_btn.click()
         except FlowPreSubmitError:
@@ -223,7 +343,8 @@ class GoogleFlowClient:
 
         # --- POINT OF NO RETURN: submission_confirmed = True ---
         flow_project_url = str(page.url or FLOW_URL)
-        deadline = asyncio.get_event_loop().time() + timeout_seconds
+        if on_stage is not None:
+            await on_stage("generating", flow_project_url, "", "")
         detected_url = ""
         url_type: Literal["https", "blob", "data", "unknown"] = "unknown"
 
@@ -235,7 +356,18 @@ class GoogleFlowClient:
                     detected_url = new_urls[-1]
                     url_type = classify_video_url(detected_url)
                     flow_project_url = str(page.url or flow_project_url)
-                    raw, fmt = await extract_video_bytes_in_page(page, detected_url)
+                    if on_stage is not None:
+                        await on_stage("generated", flow_project_url, detected_url, url_type)
+                        await on_stage("downloading", flow_project_url, detected_url, url_type)
+                    try:
+                        raw, fmt = await extract_video_bytes_in_page(page, detected_url)
+                    except Exception as dl_exc:
+                        raise FlowDownloadError(
+                            f"Video was generated ({url_type} URL) but download failed: {dl_exc}",
+                            flow_project_url=flow_project_url,
+                            generated_video_url=detected_url,
+                            video_url_type=url_type,
+                        ) from dl_exc
                     return FlowGenerationResult(
                         video_bytes=raw,
                         video_format=fmt,
@@ -252,7 +384,7 @@ class GoogleFlowClient:
                 generated_video_url=detected_url,
                 video_url_type=url_type,
             )
-        except FlowPostSubmitUncertainError:
+        except (FlowPostSubmitUncertainError, FlowDownloadError):
             raise
         except Exception as exc:
             raise FlowPostSubmitUncertainError(

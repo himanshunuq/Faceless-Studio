@@ -234,6 +234,7 @@ class MetaAiClient:
         public_url_prefix: str | None = None,
         reuse_session: BrowserSession | None = None,
         extra_metadata: dict | None = None,
+        file_prefix: str = "image",
     ) -> MetaAiImageGenerationReport:
         """
         Submit ONE prompt to Meta AI, wait for the generated image, download and validate it.
@@ -353,13 +354,23 @@ class MetaAiClient:
 
             ext, width, height = validate_image_bytes(raw_bytes)
 
-            # Never overwrite existing files: find next image_NNN.<ext>
-            seq = 1
-            while True:
-                candidate = target_dir / f"image_{seq:03d}.{ext}"
-                if not candidate.exists():
-                    break
-                seq += 1
+            # Never overwrite existing files
+            if file_prefix == "image":
+                seq = 1
+                while True:
+                    candidate = target_dir / f"image_{seq:03d}.{ext}"
+                    if not candidate.exists():
+                        break
+                    seq += 1
+            else:
+                candidate = target_dir / f"{file_prefix}.{ext}"
+                if candidate.exists():
+                    seq = 2
+                    while True:
+                        candidate = target_dir / f"{file_prefix}_v{seq}.{ext}"
+                        if not candidate.exists():
+                            break
+                        seq += 1
 
             candidate.write_bytes(raw_bytes)
             file_size = candidate.stat().st_size

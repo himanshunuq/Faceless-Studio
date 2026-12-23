@@ -252,12 +252,12 @@ export interface BulkVideoSceneStatus {
   status:
     | "pending"
     | "submitting"
-    | "submitted_waiting"
+    | "generating"
+    | "generated"
     | "downloading"
     | "completed"
-    | "uncertain_post_submit"
-    | "failed_pre_submit"
-    | "failed_download";
+    | "recovery_required"
+    | "failed_pre_submit";
   submission_confirmed: boolean;
   attempts: number;
   generated_video_url: string;

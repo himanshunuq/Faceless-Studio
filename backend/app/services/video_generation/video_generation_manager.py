@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
-from app.models import BulkVideoJob, Project, Scene, VideoRetryApprovalToken
+from app.models import Asset, BulkImageJob, BulkVideoJob, Project, Scene, VideoRetryApprovalToken
 from app.schemas import (
     BulkVideoJobRead,
     BulkVideoSceneInput,
@@ -23,7 +23,9 @@ from app.schemas import (
 )
 from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserManager
 from app.services.image_generation.image_generation_manager import atomic_write_json, sanitize_story_slug
+from app.services.image_generation.meta_ai_client import validate_image_bytes
 from app.services.video_generation.google_flow_client import (
+    FlowDownloadError,
     FlowPostSubmitUncertainError,
     FlowPreSubmitError,
     GoogleFlowClient,
@@ -59,13 +61,78 @@ def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
         raise
 
 
+def _unique_video_path(story_dir: Path, scene_number: int, ext: str) -> tuple[Path, str]:
+    """Return a non-overwriting (disk_path, filename) for a scene video."""
+    base_name = f"scene_{scene_number}.{ext}"
+    candidate = story_dir / base_name
+    if not candidate.exists():
+        return candidate, base_name
+    version = 2
+    while True:
+        v_name = f"scene_{scene_number}_v{version}.{ext}"
+        v_path = story_dir / v_name
+        if not v_path.exists():
+            return v_path, v_name
+        version += 1
+
+
+def recover_interrupted_video_jobs(db: Session) -> int:
+    """
+    Idempotent startup recovery for interrupted Google Flow video jobs:
+    - submitting / generating -> recovery_required (submission_confirmed=True)
+    - downloading -> generated (preserves download-only recovery state)
+    - generated / completed / recovery_required / failed_pre_submit -> preserved
+    Never automatically regenerates interrupted scenes.
+    """
+    jobs = list(db.scalars(select(BulkVideoJob)).all())
+    changed_jobs = 0
+    for job in jobs:
+        scenes = json.loads(job.scenes_state_json or "[]")
+        job_modified = False
+        for sc in scenes:
+            st = sc.get("status")
+            if st in ("submitting", "generating"):
+                sc["status"] = "recovery_required"
+                sc["submission_confirmed"] = True
+                sc["error_message"] = (
+                    "Interrupted by backend restart during submission/generation; "
+                    "use Download Only or Approve Retry."
+                )
+                sc["updated_at"] = _utcnow_iso()
+                job_modified = True
+            elif st == "downloading":
+                sc["status"] = "generated"
+                sc["submission_confirmed"] = True
+                sc["error_message"] = (
+                    "Interrupted by backend restart during download; "
+                    "use Download Only recovery."
+                )
+                sc["updated_at"] = _utcnow_iso()
+                job_modified = True
+
+        if job.status == "running" or job_modified:
+            if job.status == "running":
+                job.status = "paused"
+                job.current_scene_number = None
+                job.error_message = (
+                    "Interrupted by backend restart; use Download Only or Approve Retry."
+                )
+            if job_modified:
+                job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
+            changed_jobs += 1
+
+    if changed_jobs:
+        db.commit()
+    return changed_jobs
+
+
 def _to_job_read(job: BulkVideoJob) -> BulkVideoJobRead:
     raw_scenes = json.loads(job.scenes_state_json or "[]")
     scenes = [BulkVideoSceneStatusRead(**s) for s in raw_scenes]
     completed = sum(1 for s in scenes if s.status == "completed")
-    failed = sum(1 for s in scenes if s.status in ("failed_pre_submit", "failed_download"))
-    uncertain = sum(1 for s in scenes if s.status == "uncertain_post_submit")
-    pending = sum(1 for s in scenes if s.status in ("pending", "submitting", "submitted_waiting", "downloading"))
+    failed = sum(1 for s in scenes if s.status == "failed_pre_submit")
+    uncertain = sum(1 for s in scenes if s.status in ("recovery_required", "generated"))
+    pending = sum(1 for s in scenes if s.status in ("pending", "submitting", "generating", "downloading"))
     return BulkVideoJobRead(
         job_id=job.id,
         project_id=job.project_id,
@@ -113,17 +180,163 @@ class BulkVideoGenerationManager:
         atomic_write_json(manifest_path, payload)
         job.manifest_url = f"/media/videos/{job.story_slug}/manifest.json"
 
-    def _build_scene_tasks(self, db_scenes: list[Scene], request_scenes: list[BulkVideoSceneInput]) -> list[dict]:
+    def _disk_path_from_ref(self, ref: str, scene_number: int | None = None) -> Path:
+        cleaned = (ref or "").strip()
+        media_root = settings.media_root_path
+        if cleaned.startswith("/media/"):
+            rel = cleaned.removeprefix("/media/")
+            candidate = (media_root / rel).resolve()
+        else:
+            p = Path(cleaned)
+            candidate = p.resolve() if p.is_absolute() else (media_root / p).resolve()
+
+        if not candidate.is_relative_to(media_root):
+            prefix = f"Scene {scene_number}: " if scene_number is not None else ""
+            raise HTTPException(
+                status_code=400,
+                detail=f"{prefix}image path '{cleaned}' escapes configured media_root and is not permitted.",
+            )
+        return candidate
+
+    def _validate_image_path(self, raw_ref: str, scene_number: int) -> str:
+        if not (raw_ref or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scene {scene_number}: missing Meta AI generated image. Generate or import an image for this scene first.",
+            )
+        disk_path = self._disk_path_from_ref(raw_ref, scene_number=scene_number)
+        if not disk_path.is_file():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scene {scene_number}: image file not found at '{disk_path}'.",
+            )
+        try:
+            validate_image_bytes(disk_path.read_bytes())
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scene {scene_number}: invalid or unsupported image file '{disk_path.name}' ({exc}).",
+            ) from exc
+        # Persist portable path relative to media_root so it survives MEDIA_ROOT relocation.
+        return disk_path.relative_to(settings.media_root_path).as_posix()
+
+    def _resolve_scene_image_ref(
+        self,
+        db: Session,
+        project_id: int | None,
+        scene_id: int | None,
+        scene_number: int,
+        explicit_image_path: str = "",
+    ) -> str:
+        """
+        Deterministically resolve a scene's Meta AI image using stable scene identifiers
+        (scene_id first, then scene_number within the project's BulkImageJob / Asset records).
+        Rejects duplicate or ambiguous matches.
+        """
+        if (explicit_image_path or "").strip():
+            return self._validate_image_path(explicit_image_path, scene_number)
+
+        if project_id is not None:
+            # 1. Check BulkImageJob records for this project (newest first)
+            bulk_jobs = list(
+                db.scalars(
+                    select(BulkImageJob)
+                    .where(BulkImageJob.project_id == project_id)
+                    .order_by(BulkImageJob.updated_at.desc(), BulkImageJob.created_at.desc())
+                ).all()
+            )
+            for bj in bulk_jobs:
+                try:
+                    entries = json.loads(bj.scenes_state_json or "[]")
+                except Exception:
+                    continue
+                # Match by exact scene_id first
+                if scene_id is not None:
+                    id_matches = [
+                        e
+                        for e in entries
+                        if e.get("scene_id") == scene_id
+                        and e.get("status") == "completed"
+                        and (e.get("image_url") or "").strip()
+                    ]
+                    if len(id_matches) > 1:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Scene {scene_number}: ambiguous BulkImageJob mapping — multiple completed images match scene_id={scene_id}.",
+                        )
+                    if len(id_matches) == 1:
+                        return self._validate_image_path(id_matches[0]["image_url"], scene_number)
+                # Fallback only to entries without a conflicting scene_id, matched by scene_number
+                num_matches = [
+                    e
+                    for e in entries
+                    if (e.get("scene_id") is None or e.get("scene_id") == scene_id)
+                    and e.get("scene_number") == scene_number
+                    and e.get("status") == "completed"
+                    and (e.get("image_url") or "").strip()
+                ]
+                if len(num_matches) > 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Scene {scene_number}: ambiguous BulkImageJob mapping — multiple completed images match scene_number={scene_number}.",
+                    )
+                if len(num_matches) == 1:
+                    return self._validate_image_path(num_matches[0]["image_url"], scene_number)
+
+            # 2. Check Asset table for this project & scene_id
+            if scene_id is not None:
+                asset = db.scalars(
+                    select(Asset)
+                    .where(
+                        Asset.project_id == project_id,
+                        Asset.scene_id == scene_id,
+                        Asset.asset_type == "image",
+                    )
+                    .order_by(Asset.created_at.desc())
+                ).first()
+                if asset and (asset.file_path or "").strip():
+                    return self._validate_image_path(asset.file_path, scene_number)
+
+        raise HTTPException(
+            status_code=400,
+            detail=f"Scene {scene_number}: no generated or imported image found for this scene.",
+        )
+
+    def _build_scene_tasks(
+        self,
+        db: Session,
+        project_id: int | None,
+        db_scenes: list[Scene],
+        request_scenes: list[BulkVideoSceneInput],
+    ) -> list[dict]:
         tasks: list[dict] = []
+        seen_images: dict[str, int] = {}
+
+        def _check_unique_image(rel_path: str, scene_num: int) -> None:
+            if rel_path in seen_images:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Scene {scene_num}: duplicate image assignment — '{rel_path}' is already assigned to Scene {seen_images[rel_path]}.",
+                )
+            seen_images[rel_path] = scene_num
+
         if request_scenes:
             for sc in sorted(request_scenes, key=lambda x: x.order_index):
+                resolved_img = self._resolve_scene_image_ref(
+                    db=db,
+                    project_id=project_id,
+                    scene_id=sc.scene_id,
+                    scene_number=sc.order_index,
+                    explicit_image_path=sc.image_path,
+                )
+                _check_unique_image(resolved_img, sc.order_index)
                 tasks.append(
                     {
                         "scene_id": sc.scene_id,
                         "scene_number": sc.order_index,
                         "title": sc.title or f"Scene {sc.order_index}",
                         "video_prompt": sc.video_prompt,
-                        "image_path": sc.image_path,
+                        "image_path": resolved_img,
                         "duration_seconds": sc.duration_seconds,
                         "status": "pending",
                         "submission_confirmed": False,
@@ -143,13 +356,20 @@ class BulkVideoGenerationManager:
 
         for sc in sorted(db_scenes, key=lambda x: x.order_index):
             prompt = (sc.video_prompt or sc.visual_description or sc.title).strip()
+            resolved_img = self._resolve_scene_image_ref(
+                db=db,
+                project_id=project_id,
+                scene_id=sc.id,
+                scene_number=sc.order_index,
+            )
+            _check_unique_image(resolved_img, sc.order_index)
             tasks.append(
                 {
                     "scene_id": sc.id,
                     "scene_number": sc.order_index,
                     "title": sc.title or f"Scene {sc.order_index}",
                     "video_prompt": prompt,
-                    "image_path": "",
+                    "image_path": resolved_img,
                     "duration_seconds": sc.duration_seconds or 5,
                     "status": "pending",
                     "submission_confirmed": False,
@@ -180,7 +400,10 @@ class BulkVideoGenerationManager:
 
         story_title = (payload.story_title or (project.title if project else "") or "Untitled Story").strip()
         story_slug = sanitize_story_slug(story_title, payload.project_id)
-        tasks = self._build_scene_tasks(db_scenes, payload.scenes)
+        tasks = self._build_scene_tasks(db, payload.project_id, db_scenes, payload.scenes)
+        if payload.flow_project_url.strip():
+            for t in tasks:
+                t["flow_project_url"] = payload.flow_project_url.strip()
         if not tasks:
             raise HTTPException(status_code=400, detail="No storyboard scenes available for video generation")
 
@@ -253,9 +476,9 @@ class BulkVideoGenerationManager:
                     scenes = json.loads(job.scenes_state_json or "[]")
                     next_idx = next((i for i, s in enumerate(scenes) if s["status"] == "pending"), None)
                     if next_idx is None:
-                        has_uncertain = any(s["status"] == "uncertain_post_submit" for s in scenes)
-                        has_failed = any(s["status"] in ("failed_pre_submit", "failed_download") for s in scenes)
-                        job.status = "paused" if has_uncertain else ("failed" if has_failed else "completed")
+                        has_recovery = any(s["status"] in ("recovery_required", "generated") for s in scenes)
+                        has_failed = any(s["status"] == "failed_pre_submit" for s in scenes)
+                        job.status = "paused" if has_recovery else ("failed" if has_failed else "completed")
                         job.current_scene_number = None
                         self._save_manifest(job, scenes)
                         db.commit()
@@ -264,7 +487,7 @@ class BulkVideoGenerationManager:
                     sc = scenes[next_idx]
                     # HARD CREDIT-SAFETY GUARD: Never auto-generate if submission was already confirmed.
                     if sc.get("submission_confirmed"):
-                        sc["status"] = "uncertain_post_submit"
+                        sc["status"] = "recovery_required"
                         sc["error_message"] = "Credit-safety guard: submission already confirmed; requires manual approval or download-only recovery."
                         sc["updated_at"] = _utcnow_iso()
                         job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
@@ -279,19 +502,50 @@ class BulkVideoGenerationManager:
                     job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
                     db.commit()
                     prompt = sc["video_prompt"]
-                    image_path = sc.get("image_path", "")
                     scene_number = sc["scene_number"]
                     story_slug = job.story_slug
+                    raw_img_ref = sc.get("image_path", "")
+                    target_flow_url = sc.get("flow_project_url", "")
+                    current_attempts = sc["attempts"]
+
+                async def _on_stage(stage: str, flow_url: str, gen_url: str, url_type: str) -> None:
+                    with session_factory() as db:
+                        j = db.get(BulkVideoJob, job_id)
+                        if not j:
+                            return
+                        scs = json.loads(j.scenes_state_json or "[]")
+                        s = scs[next_idx]
+                        s["status"] = stage
+                        s["submission_confirmed"] = True
+                        if flow_url:
+                            s["flow_project_url"] = flow_url
+                        if gen_url:
+                            s["generated_video_url"] = gen_url
+                        if url_type:
+                            s["video_url_type"] = url_type
+                        s["updated_at"] = _utcnow_iso()
+                        j.scenes_state_json = json.dumps(scs, ensure_ascii=False)
+                        self._save_manifest(j, scs)
+                        db.commit()
 
                 try:
+                    resolved_disk_image = ""
+                    if raw_img_ref:
+                        try:
+                            resolved_disk_image = str(self._disk_path_from_ref(raw_img_ref, scene_number=scene_number))
+                        except HTTPException as exc:
+                            raise FlowPreSubmitError(exc.detail) from exc
                     result = await client.generate_scene_video(
                         session.page,
                         prompt=prompt,
-                        image_path=image_path,
+                        image_path=resolved_disk_image,
                         timeout_seconds=timeout_seconds,
+                        on_stage=_on_stage,
+                        project_url=target_flow_url,
                     )
-                    filename = f"scene_{scene_number}.{result.video_format}"
-                    local_path = self._story_dir(story_slug) / filename
+                    local_path, filename = _unique_video_path(
+                        self._story_dir(story_slug), scene_number, result.video_format
+                    )
                     _atomic_write_bytes(local_path, result.video_bytes)
 
                     with session_factory() as db:
@@ -313,6 +567,23 @@ class BulkVideoGenerationManager:
                             job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
                             self._save_manifest(job, scenes)
                             db.commit()
+                except FlowDownloadError as exc:
+                    # CREDIT-SAFETY: Video WAS generated; preserve 'generated' state for download-only recovery.
+                    with session_factory() as db:
+                        job = db.get(BulkVideoJob, job_id)
+                        if job:
+                            scenes = json.loads(job.scenes_state_json or "[]")
+                            sc = scenes[next_idx]
+                            sc["status"] = "generated"
+                            sc["submission_confirmed"] = True
+                            sc["flow_project_url"] = exc.flow_project_url or sc.get("flow_project_url", "")
+                            sc["generated_video_url"] = exc.generated_video_url or sc.get("generated_video_url", "")
+                            sc["video_url_type"] = exc.video_url_type or sc.get("video_url_type", "")
+                            sc["error_message"] = str(exc)
+                            sc["updated_at"] = _utcnow_iso()
+                            job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
+                            self._save_manifest(job, scenes)
+                            db.commit()
                 except FlowPostSubmitUncertainError as exc:
                     # CREDIT-SAFETY: Do NOT auto-retry after clicking Generate.
                     with session_factory() as db:
@@ -320,7 +591,7 @@ class BulkVideoGenerationManager:
                         if job:
                             scenes = json.loads(job.scenes_state_json or "[]")
                             sc = scenes[next_idx]
-                            sc["status"] = "uncertain_post_submit"
+                            sc["status"] = "recovery_required"
                             sc["submission_confirmed"] = True
                             sc["flow_project_url"] = exc.flow_project_url or sc.get("flow_project_url", "")
                             sc["generated_video_url"] = exc.generated_video_url or sc.get("generated_video_url", "")
@@ -331,14 +602,31 @@ class BulkVideoGenerationManager:
                             self._save_manifest(job, scenes)
                             db.commit()
                 except FlowPreSubmitError as exc:
+                    # Confirmed pre-submit error (submission_confirmed=False): allow 1 safe auto-retry.
                     with session_factory() as db:
                         job = db.get(BulkVideoJob, job_id)
                         if job:
                             scenes = json.loads(job.scenes_state_json or "[]")
                             sc = scenes[next_idx]
-                            sc["status"] = "failed_pre_submit"
+                            if not sc.get("submission_confirmed") and current_attempts < 2:
+                                sc["status"] = "pending"
+                                sc["error_message"] = f"Pre-submit retry scheduled after: {exc}"
+                            else:
+                                sc["status"] = "failed_pre_submit"
+                                sc["error_message"] = str(exc)
                             sc["submission_confirmed"] = False
-                            sc["error_message"] = str(exc)
+                            sc["updated_at"] = _utcnow_iso()
+                            job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
+                            self._save_manifest(job, scenes)
+                            db.commit()
+                except Exception as exc:
+                    with session_factory() as db:
+                        job = db.get(BulkVideoJob, job_id)
+                        if job:
+                            scenes = json.loads(job.scenes_state_json or "[]")
+                            sc = scenes[next_idx]
+                            sc["status"] = "recovery_required" if sc.get("submission_confirmed") else "failed_pre_submit"
+                            sc["error_message"] = f"Unexpected worker error: {exc}"
                             sc["updated_at"] = _utcnow_iso()
                             job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
                             self._save_manifest(job, scenes)
@@ -378,7 +666,7 @@ class BulkVideoGenerationManager:
         target = next((s for s in scenes if s["scene_number"] == scene_number), None)
         if not target:
             raise HTTPException(status_code=404, detail=f"Scene {scene_number} not found in job {job_id}")
-        if target["status"] not in ("uncertain_post_submit", "failed_pre_submit", "failed_download"):
+        if target["status"] not in ("recovery_required", "failed_pre_submit", "generated"):
             raise HTTPException(
                 status_code=409,
                 detail=f"Scene {scene_number} is in status '{target['status']}' and does not need retry approval.",
@@ -493,8 +781,9 @@ class BulkVideoGenerationManager:
                 flow_project_url=target.get("flow_project_url", ""),
                 generated_video_url=target.get("generated_video_url", ""),
             )
-            filename = f"scene_{scene_number}.{result.video_format}"
-            local_path = self._story_dir(job.story_slug) / filename
+            local_path, filename = _unique_video_path(
+                self._story_dir(job.story_slug), scene_number, result.video_format
+            )
             _atomic_write_bytes(local_path, result.video_bytes)
 
             target["status"] = "completed"
@@ -514,7 +803,9 @@ class BulkVideoGenerationManager:
             db.refresh(job)
             return _to_job_read(job)
         except Exception as exc:
-            target["status"] = "failed_download"
+            # Preserve 'generated' if already generated, otherwise keep 'recovery_required'.
+            if target.get("status") != "generated":
+                target["status"] = "recovery_required"
             target["error_message"] = f"Download-only recovery failed: {exc}"
             target["updated_at"] = _utcnow_iso()
             job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)

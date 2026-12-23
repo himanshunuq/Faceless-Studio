@@ -79,9 +79,14 @@ export function App() {
           <DashboardOverview
             stats={stats}
             projects={projects}
+            selectedProjectId={selectedProjectId}
             onOpenProject={(id) => {
               setSelectedProjectId(id);
               setActiveNav("project");
+            }}
+            onOpenSceneFolder={(id) => {
+              setSelectedProjectId(id);
+              setActiveNav("storyboard");
             }}
             onNewProject={() => setModalOpen(true)}
           />

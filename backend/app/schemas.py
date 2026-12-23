@@ -371,6 +371,7 @@ class BulkVideoSceneInput(BaseModel):
 class BulkVideoStartRequest(BaseModel):
     project_id: int | None = None
     story_title: str = ""
+    flow_project_url: str = ""
     scenes: list[BulkVideoSceneInput] = Field(default_factory=list)
     timeout_seconds: int = Field(default=180, ge=30, le=600)
 
@@ -382,7 +383,7 @@ class BulkVideoSceneStatusRead(BaseModel):
     video_prompt: str
     image_path: str = ""
     duration_seconds: int = 5
-    status: str  # pending | submitting | submitted_waiting | downloading | completed | uncertain_post_submit | failed_pre_submit | failed_download
+    status: str  # pending | submitting | generating | generated | downloading | completed | recovery_required | failed_pre_submit
     submission_confirmed: bool = False
     attempts: int = 0
     generated_video_url: str = ""

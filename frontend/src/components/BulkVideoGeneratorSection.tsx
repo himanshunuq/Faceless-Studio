@@ -205,12 +205,37 @@ export function BulkVideoGeneratorSection({
                   </div>
                   {sc.status === "completed" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                  ) : sc.status === "uncertain_post_submit" ? (
+                  ) : sc.status === "recovery_required" ? (
                     <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
-                  ) : sc.status.startsWith("failed") ? (
+                  ) : sc.status === "generated" ? (
+                    <Download className="h-4 w-4 shrink-0 text-sky-400" />
+                  ) : sc.status === "failed_pre_submit" ? (
                     <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
                   ) : (
                     <Clock className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${
+                      sc.status === "completed"
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : sc.status === "recovery_required"
+                        ? "bg-amber-500/20 text-amber-300"
+                        : sc.status === "generated"
+                        ? "bg-sky-500/20 text-sky-300"
+                        : sc.status === "failed_pre_submit"
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    {sc.status.replace(/_/g, " ")}
+                  </span>
+                  {sc.attempts > 0 && (
+                    <span className="text-[10px] text-slate-500">
+                      Attempts: {sc.attempts}
+                    </span>
                   )}
                 </div>
 
@@ -226,9 +251,9 @@ export function BulkVideoGeneratorSection({
                   <p className="text-[11px] text-amber-300">{sc.error_message}</p>
                 )}
 
-                {(sc.status === "uncertain_post_submit" ||
-                  sc.status === "failed_pre_submit" ||
-                  sc.status === "failed_download") && (
+                {(sc.status === "recovery_required" ||
+                  sc.status === "generated" ||
+                  sc.status === "failed_pre_submit") && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {sc.submission_confirmed && (
                       <button
@@ -246,7 +271,7 @@ export function BulkVideoGeneratorSection({
                       className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      Approve Retry
+                      Approve Retry (Credits)
                     </button>
                   </div>
                 )}
