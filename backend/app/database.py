@@ -30,9 +30,12 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
     migrations = {
         "projects": [
             ("tags", "TEXT NOT NULL DEFAULT ''"),
+            ("story_handoff_json", "TEXT NOT NULL DEFAULT ''"),
         ],
         "scenes": [
+            ("dialogues_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("character_description", "TEXT NOT NULL DEFAULT ''"),
+            ("character_actions", "TEXT NOT NULL DEFAULT ''"),
             ("camera_angle", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("lighting_environment", "VARCHAR(200) NOT NULL DEFAULT ''"),
             ("visual_style", "VARCHAR(200) NOT NULL DEFAULT ''"),

@@ -49,11 +49,20 @@ export function ScriptEditor({ project, onRefresh }: ScriptEditorProps) {
     try {
       const res = await api.generateScript(project.id, {
         language,
-        target_duration_seconds: 35,
+        target_duration_seconds: 38,
       });
       setManualPrompt(res.manual_prompt);
-      setMessage(`Generated via ${res.provider_used}. Review and edit below.`);
+      const hasHandoff = Boolean(res.project.story_handoff_json);
+      setMessage(
+        `Generated via ${res.provider_used}.${
+          hasHandoff ? " Structured handoff saved for Storyboard." : ""
+        }`
+      );
       onRefresh();
+    } catch (err) {
+      setMessage(
+        `Error: ${err instanceof Error ? err.message : "Failed to generate script"}`
+      );
     } finally {
       setGenerating(false);
     }

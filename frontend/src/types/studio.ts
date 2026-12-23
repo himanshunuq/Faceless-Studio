@@ -29,6 +29,7 @@ export interface Project {
   seo_description: string;
   hashtags: string;
   tags: string;
+  story_handoff_json: string;
   notes: string;
   target_resolution: string;
   target_fps: number;
@@ -43,8 +44,10 @@ export interface Scene {
   story_phase: StoryPhase;
   title: string;
   narration_text: string;
+  dialogues_json: string;
   visual_description: string;
   character_description: string;
+  character_actions: string;
   camera_angle: string;
   lighting_environment: string;
   visual_style: string;

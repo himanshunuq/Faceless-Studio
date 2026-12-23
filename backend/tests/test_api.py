@@ -584,6 +584,85 @@ def test_agent2_to_agent3_structured_handoff_and_validation(monkeypatch) -> None
     assert len(legacy_scenes) == 4
 
 
+def test_api_structured_handoff_persistence_and_error_cases(tmp_path: Path, monkeypatch) -> None:
+    import json
+    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.orm import Session
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    client = _make_test_client(tmp_path)
+
+    # 1. Create project
+    proj = client.post(
+        "/api/projects",
+        json={
+            "title": "लालची कौवा और सुनहरे अंडे का सच",
+            "topic": "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+            "language": "hi",
+            "notes": "Angle: सस्पेंस और लालच का परिणाम",
+        },
+    ).json()
+
+    # 2. Missing handoff when strict mode (use_legacy_if_no_handoff=False) -> 400
+    no_ho = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-storyboard",
+        json={"use_legacy_if_no_handoff": False},
+    )
+    assert no_ho.status_code == 400
+
+    # 3. Generate Script (Gemini failure -> story fallback still persists valid StoryHandoffPayload!)
+    async def mock_fail(agent_name: str, prompt: str):
+        return None, "simulated_gemini_503"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_fail)
+    gs_res = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-script",
+        json={"language": "hi", "target_duration_seconds": 38},
+    )
+    assert gs_res.status_code == 200
+    saved_proj = gs_res.json()["project"]
+    assert saved_proj["story_handoff_json"] != ""
+
+    # 4. Reopen project (GET /api/projects/{id}) and generate storyboard from saved handoff
+    reopened = client.get(f"/api/projects/{proj['id']}").json()
+    assert reopened["story_handoff_json"] == saved_proj["story_handoff_json"]
+
+    sb_res = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-storyboard",
+        json={"visual_style": "3D Pixar, vertical 9:16", "replace_existing": True},
+    )
+    assert sb_res.status_code == 200
+    scenes = sb_res.json()["scenes"]
+    assert len(scenes) == 6
+    assert sum(s["duration_seconds"] for s in scenes) == 38
+    dlgs = json.loads(scenes[2]["dialogues_json"])
+    assert len(dlgs) == 1
+    assert dlgs[0]["speaker"] == "कालू कौवा"
+
+    # 5. Invalid saved handoff JSON -> 422 (must NOT silently switch to legacy)
+    client.patch(f"/api/projects/{proj['id']}", json={"story_handoff_json": "{corrupt-json"})
+    bad_ho = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-storyboard",
+        json={"use_legacy_if_no_handoff": True},
+    )
+    assert bad_ho.status_code == 422
+
+    # 6. Database persistence failure -> 500
+    client.patch(f"/api/projects/{proj['id']}", json={"story_handoff_json": saved_proj["story_handoff_json"]})
+
+    def broken_commit(self):
+        raise SQLAlchemyError("disk full")
+
+    monkeypatch.setattr(Session, "commit", broken_commit)
+    db_err = client.post(
+        f"/api/ai/projects/{proj['id']}/generate-storyboard",
+        json={"replace_existing": True},
+    )
+    assert db_err.status_code == 500
+
+
+
 
 
 

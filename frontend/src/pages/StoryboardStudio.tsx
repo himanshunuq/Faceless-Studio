@@ -26,6 +26,8 @@ export function StoryboardStudio({
   const [charDesc, setCharDesc] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [editingScene, setEditingScene] = useState<Record<number, Partial<Scene>>>({});
+  const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
     api.listCharacters().then((list) => {
@@ -47,14 +49,23 @@ export function StoryboardStudio({
   async function handleGenerateStoryboard() {
     if (!project) return;
     setGenerating(true);
+    setStatusMessage("");
+    setErrorMessage("");
     try {
-      await api.generateStoryboard(project.id, {
+      const res = await api.generateStoryboard(project.id, {
         character_id: selectedCharId ? Number(selectedCharId) : null,
         scene_count: sceneCount,
         visual_style: visualStyle,
         replace_existing: true,
       });
+      setStatusMessage(
+        `Generated ${res.scenes.length} scenes via ${res.provider_used}.`
+      );
       onRefresh();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to generate storyboard"
+      );
     } finally {
       setGenerating(false);
     }
@@ -122,7 +133,29 @@ export function StoryboardStudio({
             Generate scene-by-scene Meta AI / Muse AI image prompts & Google Flow video prompts with character consistency.
           </p>
         </div>
+        <span
+          className={`rounded-full px-3 py-1 text-xs font-medium ${
+            project.story_handoff_json
+              ? "bg-emerald-500/15 text-emerald-300"
+              : "bg-slate-800 text-slate-300"
+          }`}
+        >
+          {project.story_handoff_json
+            ? "Structured Handoff Active"
+            : "Legacy Script Mode"}
+        </span>
       </div>
+
+      {statusMessage && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
+          {statusMessage}
+        </div>
+      )}
+      {errorMessage && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {errorMessage}
+        </div>
+      )}
 
       <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="grid gap-4 md:grid-cols-4">
@@ -270,6 +303,9 @@ export function StoryboardStudio({
                   <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
                     {scene.story_phase}
                   </span>
+                  <span className="rounded bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300">
+                    {scene.duration_seconds}s
+                  </span>
                   <h3 className="text-sm font-semibold text-white">{scene.title}</h3>
                 </div>
                 {isDirty && (
@@ -282,6 +318,46 @@ export function StoryboardStudio({
                   </button>
                 )}
               </div>
+
+              {(scene.narration_text || scene.visual_description) && (
+                <div className="space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-xs">
+                  {scene.narration_text && (
+                    <p className="text-slate-200">
+                      <span className="font-semibold text-slate-400">Narration: </span>
+                      {scene.narration_text}
+                    </p>
+                  )}
+                  {(() => {
+                    try {
+                      const dlgs = JSON.parse(scene.dialogues_json || "[]") as {
+                        speaker: string;
+                        line: string;
+                      }[];
+                      if (dlgs.length > 0) {
+                        return (
+                          <div className="text-amber-200">
+                            <span className="font-semibold text-amber-400">Dialogue: </span>
+                            {dlgs.map((d, i) => (
+                              <span key={i} className="mr-3">
+                                {d.speaker}: &ldquo;{d.line}&rdquo;
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      }
+                    } catch {
+                      return null;
+                    }
+                    return null;
+                  })()}
+                  {scene.visual_description && (
+                    <p className="text-slate-400">
+                      <span className="font-semibold text-slate-500">Visual: </span>
+                      {scene.visual_description}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="grid gap-3 md:grid-cols-2">
                 <div>

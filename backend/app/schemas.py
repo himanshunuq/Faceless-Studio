@@ -51,6 +51,7 @@ class ProjectUpdate(BaseModel):
     seo_description: str | None = None
     hashtags: str | None = None
     tags: str | None = None
+    story_handoff_json: str | None = None
     notes: str | None = None
     target_resolution: str | None = None
     target_fps: int | None = None
@@ -71,6 +72,7 @@ class ProjectRead(BaseModel):
     seo_description: str
     hashtags: str
     tags: str
+    story_handoff_json: str = ""
     notes: str
     target_resolution: str
     target_fps: int
@@ -121,8 +123,10 @@ class SceneRead(BaseModel):
     story_phase: StoryPhase
     title: str
     narration_text: str
+    dialogues_json: str = "[]"
     visual_description: str
     character_description: str
+    character_actions: str = ""
     camera_angle: str
     lighting_environment: str
     visual_style: str
@@ -213,6 +217,7 @@ class StoryboardGenerationRequest(BaseModel):
     scene_count: int = Field(default=6, ge=3, le=10)
     visual_style: str = "Pixar-inspired 3D scientific animation, vertical 9:16"
     replace_existing: bool = True
+    use_legacy_if_no_handoff: bool = True
 
 
 class StoryboardGenerationResponse(BaseModel):
