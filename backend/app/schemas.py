@@ -340,6 +340,8 @@ class PlannedScene(BaseModel):
     object_ids: list[str] = Field(default_factory=list)
     character_description: str = ""
     character_actions: str = ""
+    object_position: str = ""
+    foreground_background: str = ""
     camera_angle: str = Field(..., min_length=3)
     lighting_environment: str = Field(..., min_length=3)
     visual_style: str = "3D cartoon animation, vertical 9:16"

@@ -381,22 +381,25 @@ def build_structured_storyboard_prompt(handoff: dict, visual_style: str) -> str:
         "RULES:\n"
         "1. Preserve all 6 phases in order (DECLARE -> ASSESSMENT -> ISOLATE -> PROCESS -> BUILD -> REVEAL). A phase may have 1 or more scenes.\n"
         "2. Do NOT invent new characters or objects; only reference character_ids and object_ids defined in the handoff.\n"
-        "3. Preserve EVERY narration and dialogue line from the handoff.\n"
-        "4. Sum of scene duration_seconds MUST equal target_duration_seconds (within +/- 2s).\n"
-        "5. Include character_actions, camera_angle (framing + shot type), lighting_environment, visual_description, image_prompt, negative_prompt, video_prompt.\n\n"
+        "3. VISIBILITY ACCURACY (CRITICAL): character_ids and object_ids MUST contain ONLY characters and objects VISIBLY PRESENT in that scene's frame. "
+        "If a character left (e.g. TunTun went to drink water) or is not visible, do NOT include their ID. "
+        "If the golden fruit is stolen/missing (e.g. empty-nest scene), do NOT include its object_id; describe clues like black feathers or scent trails in visual_description.\n"
+        "4. CANONICAL IDENTITY: In character_description, ALWAYS include the exact canonical visual_appearance and distinguishing_features from the handoff for every visible character_id (never shorten TunTun to 'cute bird'). Keep visible object descriptions faithful to the handoff.\n"
+        "5. SCENE ACTION & COMPOSITION: Clearly specify character position, expression, action (character_actions), object_position, foreground_background, camera_angle (framing + shot type), and lighting_environment.\n"
+        "6. Preserve EVERY narration and dialogue line from the handoff.\n"
+        "7. Sum of scene duration_seconds MUST equal target_duration_seconds (within +/- 2s).\n\n"
         f"Handoff JSON:\n{_json.dumps(handoff, ensure_ascii=False, indent=2)}\n\n"
         "Return strict JSON array of scene objects with keys: order_index, story_phase, title, narration_text, "
         "dialogues (array of {speaker, line}), visual_description, character_ids (array), object_ids (array), "
-        "character_description, character_actions, camera_angle, lighting_environment, visual_style, "
+        "character_description, character_actions, object_position, foreground_background, camera_angle, lighting_environment, visual_style, "
         "image_prompt, negative_prompt, video_prompt, duration_seconds."
     )
 
 
 def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dict]:
-    """Deterministic storyboard fallback preserving all characters, objects, dialogues, and exact duration."""
+    """Deterministic storyboard fallback preserving visible characters, objects, dialogues, and exact duration."""
     chars = {c["character_id"]: c for c in handoff.get("characters", [])}
     objs = {o["object_id"]: o for o in handoff.get("objects", [])}
-    char_summary = "; ".join(f"{c['name']}: {c['visual_appearance']}" for c in chars.values())
     obj_summary = "; ".join(f"{o['name']}: {o['size']}, {o['shape']}, {o['color']}, {o['texture']}" for o in objs.values())
 
     camera_shots = {
@@ -408,12 +411,36 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
         "REVEAL": ("Two-shot medium framing, 9:16 vertical", "Warm bright forest clearing daylight"),
     }
 
+    all_char_ids = list(chars.keys())
+    protagonist_ids = [
+        cid for cid in all_char_ids if "tuntun" in cid or "protagonist" in cid or cid.startswith("profile_")
+    ] or all_char_ids[:1]
+    antagonist_ids = [cid for cid in all_char_ids if cid not in protagonist_ids] or all_char_ids[-1:]
+
     scenes: list[dict] = []
     for idx, phase in enumerate(handoff.get("phases", []), start=1):
         pname = phase["phase_name"]
         cam, light = camera_shots.get(pname, ("Medium shot, 9:16 vertical", "Natural daylight"))
-        c_ids = list(chars.keys())
-        o_ids = list(objs.keys())
+
+        if pname in ("DECLARE", "ASSESSMENT"):
+            c_ids = protagonist_ids
+            o_ids = list(objs.keys())
+        elif pname in ("ISOLATE", "BUILD"):
+            c_ids = antagonist_ids
+            o_ids = list(objs.keys())
+        elif pname == "PROCESS":
+            c_ids = protagonist_ids
+            o_ids = []  # Empty nest / clue tracking: stolen object is not visibly present
+        else:  # REVEAL
+            c_ids = all_char_ids
+            o_ids = list(objs.keys())
+
+        visible_char_desc = "; ".join(
+            f"{chars[cid]['name']}: {chars[cid]['visual_appearance']} ({chars[cid]['distinguishing_features']})"
+            for cid in c_ids
+            if cid in chars
+        )
+
         scenes.append(
             {
                 "order_index": idx,
@@ -424,12 +451,14 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
                 "visual_description": phase["visual_description"],
                 "character_ids": c_ids,
                 "object_ids": o_ids,
-                "character_description": char_summary,
+                "character_description": visible_char_desc,
                 "character_actions": phase["visual_description"],
+                "object_position": "Center foreground" if o_ids else "Not present in frame",
+                "foreground_background": f"Foreground: {phase['visual_description']}; Background: sunlit forest canopy",
                 "camera_angle": cam,
                 "lighting_environment": light,
                 "visual_style": visual_style,
-                "image_prompt": f"{visual_style}, {cam}, {light}, {phase['visual_description']}. Characters: {char_summary}. Object: {obj_summary}. No text.",
+                "image_prompt": f"{visual_style}, {cam}, {light}, {phase['visual_description']}. Visible: {visible_char_desc}. No text.",
                 "negative_prompt": "text, watermark, blurry, distorted anatomy, extra limbs",
                 "video_prompt": f"{cam}, smooth expressive cartoon character animation, {phase['duration_seconds']} seconds",
                 "duration_seconds": int(phase["duration_seconds"]),

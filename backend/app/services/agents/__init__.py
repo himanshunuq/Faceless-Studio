@@ -334,8 +334,9 @@ class ContentScriptAgent:
 
 
 def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandoffPayload) -> list[dict]:
-    """Validate Agent 3 scenes against StoryHandoffPayload rules."""
-    valid_char_ids = {c.character_id for c in handoff.characters}
+    """Validate Agent 3 scenes against StoryHandoffPayload visibility, identity, and duration rules."""
+    char_map = {c.character_id: c for c in handoff.characters}
+    valid_char_ids = set(char_map.keys())
     valid_obj_ids = {o.object_id for o in handoff.objects}
     validated: list[PlannedScene] = []
 
@@ -349,6 +350,19 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
         if unknown_objs:
             raise ValueError(f"Scene {idx} references undefined object_id(s): {unknown_objs}")
 
+        vis_desc = str(item.get("visual_description", "")).strip()
+        vis_lower = vis_desc.lower()
+        if o_ids and ("empty nest" in vis_lower or "खाली घोंसला" in vis_desc):
+            raise ValueError(
+                f"Scene {idx} describes an empty nest but falsely includes object_ids={o_ids}"
+            )
+
+        # Enforce canonical character descriptions for only the visibly present characters
+        canonical_char_desc = "; ".join(
+            f"{char_map[cid].name}: {char_map[cid].visual_appearance} ({char_map[cid].distinguishing_features})"
+            for cid in c_ids
+        )
+
         dlgs = [
             DialogueLine(speaker=str(d.get("speaker", "")).strip(), line=str(d.get("line", "")).strip())
             for d in (item.get("dialogues") or [])
@@ -361,11 +375,13 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
                 title=str(item.get("title", f"Scene {idx}")).strip(),
                 narration_text=str(item.get("narration_text", "")).strip(),
                 dialogues=dlgs,
-                visual_description=str(item.get("visual_description", "")).strip(),
+                visual_description=vis_desc,
                 character_ids=c_ids,
                 object_ids=o_ids,
-                character_description=str(item.get("character_description", "")).strip(),
+                character_description=canonical_char_desc or str(item.get("character_description", "")).strip(),
                 character_actions=str(item.get("character_actions", "")).strip(),
+                object_position=str(item.get("object_position", "")).strip(),
+                foreground_background=str(item.get("foreground_background", "")).strip(),
                 camera_angle=str(item.get("camera_angle", "Medium shot, 9:16 vertical")).strip(),
                 lighting_environment=str(item.get("lighting_environment", "Natural forest daylight")).strip(),
                 visual_style=str(item.get("visual_style", "3D cartoon animation, vertical 9:16")).strip(),

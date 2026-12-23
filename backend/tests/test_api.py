@@ -529,8 +529,8 @@ def test_agent2_to_agent3_structured_handoff_and_validation(monkeypatch) -> None
             "narration_text": p["narration"],
             "dialogues": p["dialogues"],
             "visual_description": p["visual_description"],
-            "character_ids": ["tuntun", "kallu_crow"] if idx >= 2 else ["tuntun"],
-            "object_ids": ["golden_fruit"],
+            "character_ids": ["tuntun", "kallu_crow"] if idx == 5 else (["kallu_crow"] if idx in (2, 4) else ["tuntun"]),
+            "object_ids": [] if p["phase_name"] == "PROCESS" else ["golden_fruit"],
             "character_actions": "Expressive action",
             "camera_angle": "Medium close-up, 9:16 vertical",
             "lighting_environment": "Warm forest sunlight",
@@ -660,6 +660,81 @@ def test_api_structured_handoff_persistence_and_error_cases(tmp_path: Path, monk
         json={"replace_existing": True},
     )
     assert db_err.status_code == 500
+
+
+def test_agent3_visibility_and_canonical_character_validation(monkeypatch) -> None:
+    import asyncio
+    from app.services.agents import ScenePlanningAgent
+    from app.services.providers.gemini_service import shared_gemini_service
+    from app.services.providers.text_providers import fallback_story_script_payload
+
+    fb = fallback_story_script_payload(
+        "लालची कौवा और सुनहरे अंडे का सच",
+        "क्या टुनटुन चिड़िया को सच में सोने का अंडा मिला?",
+        "सस्पेंस और लालच का परिणाम",
+        "hi",
+        37,
+    )
+    handoff = fb["handoff"]
+
+    base_scenes = [
+        {
+            "order_index": idx + 1,
+            "story_phase": p["phase_name"],
+            "title": f"Shot {idx + 1}",
+            "narration_text": p["narration"],
+            "dialogues": p["dialogues"],
+            "visual_description": p["visual_description"],
+            "character_ids": ["tuntun", "kallu_crow"] if idx == 5 else (["kallu_crow"] if idx in (2, 4) else ["tuntun"]),
+            "object_ids": [] if p["phase_name"] == "PROCESS" else ["golden_fruit"],
+            "character_description": "cute bird",  # Intentionally generic to test canonical enforcement
+            "character_actions": "Expressive action",
+            "object_position": "Center" if p["phase_name"] != "PROCESS" else "Not present",
+            "foreground_background": "FG: character; BG: forest",
+            "camera_angle": "Medium close-up, 9:16 vertical",
+            "lighting_environment": "Warm forest sunlight",
+            "duration_seconds": p["duration_seconds"],
+        }
+        for idx, p in enumerate(handoff["phases"])
+    ]
+
+    # 1. Valid visibility enforces canonical TunTun & Kallu descriptions
+    async def mock_ok(agent_name: str, prompt: str):
+        return base_scenes, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_ok)
+    scenes, src, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert src == "gemini"
+    assert "sky-blue head crest" in scenes[0]["character_description"]
+    assert "crooked tail feather" not in scenes[0]["character_description"]  # Kallu not in Scene 1
+    assert "crooked tail feather" in scenes[2]["character_description"]
+    assert scenes[3]["object_ids"] == []  # Empty nest has no golden_fruit
+
+    # 2. Empty-nest scene falsely including golden_fruit must be rejected
+    bad_empty_nest = [dict(s) for s in base_scenes]
+    bad_empty_nest[3]["object_ids"] = ["golden_fruit"]
+
+    async def mock_bad_empty(agent_name: str, prompt: str):
+        return bad_empty_nest, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_bad_empty)
+    fb_scenes, fb_src, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert fb_src.startswith("fallback")
+    assert "empty nest" in fb_src.lower()
+    assert fb_scenes[3]["object_ids"] == []
+
+    # 3. Undefined object_id must be rejected
+    bad_obj = [dict(s) for s in base_scenes]
+    bad_obj[0]["object_ids"] = ["magic_wand"]
+
+    async def mock_bad_obj(agent_name: str, prompt: str):
+        return bad_obj, "ok"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_bad_obj)
+    _, fb_obj_src, _ = asyncio.run(ScenePlanningAgent().run(handoff=handoff))
+    assert fb_obj_src.startswith("fallback")
+    assert "undefined object_id" in fb_obj_src
+
 
 
 
