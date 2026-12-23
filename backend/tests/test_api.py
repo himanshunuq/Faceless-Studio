@@ -1457,6 +1457,173 @@ def test_meta_ai_single_image_generation_mocked(tmp_path: Path, monkeypatch) -> 
     assert "HTTP 500" in fail_dl.error_message
 
 
+def test_bulk_image_generation_manager_comprehensive(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import json
+    import struct
+    import zlib
+    from sqlalchemy.orm import sessionmaker
+    from app.database import get_db
+    from app.main import app
+    from app.models import BulkImageJob
+    from app.schemas import BulkImageStartRequest, BulkSceneInput
+    from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserSession
+    from app.services.image_generation.image_generation_manager import (
+        ImageGenerationManager,
+        bulk_image_manager,
+        extract_agent4_tasks,
+    )
+    from app.services.image_generation.meta_ai_client import MetaAiClient, MetaAiImageGenerationReport
+
+    def _png(w: int = 512, h: int = 512) -> bytes:
+        sig = b"\x89PNG\r\n\x1a\n"
+        ihdr_data = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        ihdr = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data))
+        iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND"))
+        return sig + ihdr + iend
+
+    client = _make_test_client(tmp_path)
+    db_gen = app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    sf = sessionmaker(bind=db.get_bind(), autocommit=False, autoflush=False)
+
+    # 1. Agent 4 adapter test
+    req_scenes = [
+        BulkSceneInput(
+            scene_id=1,
+            order_index=1,
+            story_phase="DECLARE",
+            title="Hook",
+            image_prompt="TunTun peeking behind leaves",
+            negative_prompt="no text",
+            character_ids=["tuntun"],
+            object_ids=["golden_fruit"],
+            character_description="Yellow-blue bird",
+            lighting_environment="Morning glow",
+            foreground_background="FG: leaves",
+            aspect_ratio="9:16",
+        ),
+        BulkSceneInput(
+            scene_id=2,
+            order_index=2,
+            story_phase="ASSESSMENT",
+            title="Inspect",
+            image_prompt="TunTun inspecting fruit",
+            negative_prompt="no text",
+            character_ids=["tuntun"],
+            object_ids=["golden_fruit"],
+            aspect_ratio="9:16",
+        ),
+    ]
+    tasks = extract_agent4_tasks("TunTun Story", None, [], req_scenes)
+    assert len(tasks) == 2
+    assert tasks[0]["character_ids"] == ["tuntun"]
+    assert tasks[0]["aspect_ratio"] == "9:16"
+
+    # Mock BrowserManager & MetaAiClient
+    class FakeBM:
+        async def connect(self):
+            return BrowserSession(playwright=None, context=None, page=object(), mode="persistent_profile", owns_browser=False)
+
+        async def close(self, session):
+            return None
+
+    class FakeMetaClient(MetaAiClient):
+        def __init__(self, mode: str = "ok"):
+            super().__init__(FakeBM())
+            self.mode = mode
+            self.calls: list[str] = []
+
+        async def generate_single_image(
+            self,
+            prompt: str,
+            timeout_seconds: int = 60,
+            output_dir: Path | None = None,
+            public_url_prefix: str | None = None,
+            reuse_session=None,
+            extra_metadata: dict | None = None,
+        ) -> MetaAiImageGenerationReport:
+            self.calls.append(prompt)
+            if self.mode == "captcha":
+                return MetaAiImageGenerationReport(status="failed", prompt=prompt, error_message="CAPTCHA detected during image generation.")
+            if self.mode == "login":
+                return MetaAiImageGenerationReport(status="failed", prompt=prompt, error_message="Meta AI login required.")
+            if self.mode == "flaky_once" and len(self.calls) == 1:
+                return MetaAiImageGenerationReport(status="failed", prompt=prompt, error_message="Download failed (HTTP 500).")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            img_file = output_dir / "image_001.png"
+            img_file.write_bytes(_png(512, 512))
+            (output_dir / "metadata.json").write_text(json.dumps([{"file_name": "image_001.png"}]))
+            return MetaAiImageGenerationReport(
+                status="completed",
+                prompt=prompt,
+                image_path=f"{public_url_prefix}/image_001.png",
+                metadata_path=f"{public_url_prefix}/metadata.json",
+                image_format="png",
+                width=512,
+                height=512,
+                file_size_bytes=img_file.stat().st_size,
+            )
+
+    # 2. Sequential multi-scene generation + retry + folder + manifest + skip on resume
+    mgr = ImageGenerationManager(client=FakeMetaClient(mode="flaky_once"))
+    job = mgr.start_job(
+        BulkImageStartRequest(story_title="TunTun Golden Fruit", scenes=req_scenes, max_retries=1, retry_delay_seconds=0),
+        db,
+        sf,
+        run_in_background=False,
+    )
+    asyncio.run(mgr.process_job(job.job_id, sf, timeout_seconds=15))
+    done_job = mgr.get_job(job.job_id, db)
+    assert done_job.status == "completed"
+    assert done_job.completed_scenes == 2
+    assert (tmp_path / "media" / "output" / "tuntun_golden_fruit" / "project_manifest.json").is_file()
+    assert (tmp_path / "media" / "output" / "tuntun_golden_fruit" / "scene_01" / "image_001.png").is_file()
+    assert (tmp_path / "media" / "output" / "tuntun_golden_fruit" / "scene_02" / "image_001.png").is_file()
+
+    # Resume skips completed scenes (0 new calls!)
+    db.expire_all()
+    raw_job = db.get(BulkImageJob, job.job_id)
+    raw_job.status = "paused"
+    db.commit()
+    calls_before = len(mgr._client.calls)
+    mgr.resume_job(job.job_id, db, sf, run_in_background=False)
+    asyncio.run(mgr.process_job(job.job_id, sf, timeout_seconds=15))
+    assert len(mgr._client.calls) == calls_before
+
+    # 3. Duplicate job prevention (409)
+    db.expire_all()
+    raw_job = db.get(BulkImageJob, job.job_id)
+    raw_job.status = "running"
+    db.commit()
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc_info:
+        mgr.start_job(BulkImageStartRequest(story_title="TunTun Golden Fruit", scenes=req_scenes), db, sf, run_in_background=False)
+    assert exc_info.value.status_code == 409
+    raw_job.status = "completed"
+    db.commit()
+
+    # 4. CAPTCHA pauses job immediately without retrying
+    cap_mgr = ImageGenerationManager(client=FakeMetaClient(mode="captcha"))
+    cap_job = cap_mgr.start_job(
+        BulkImageStartRequest(story_title="Captcha Story", scenes=req_scenes, max_retries=3, retry_delay_seconds=0),
+        db,
+        sf,
+        run_in_background=False,
+    )
+    asyncio.run(cap_mgr.process_job(cap_job.job_id, sf, timeout_seconds=15))
+    cap_after = cap_mgr.get_job(cap_job.job_id, db)
+    assert cap_after.status == "paused"
+    assert cap_after.scenes[0].attempts == 1  # No repeated retries on CAPTCHA!
+
+    # 5. Pause & Cancel API endpoints
+    cancel_res = client.post(f"/api/images/bulk/{cap_job.job_id}/cancel")
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+
+
+
 
 
 

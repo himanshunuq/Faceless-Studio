@@ -285,6 +285,73 @@ class OrchestrationJobRead(BaseModel):
     updated_at: datetime
 
 
+class BulkSceneInput(BaseModel):
+    scene_id: int | None = None
+    order_index: int = Field(..., ge=1)
+    story_phase: str = "DECLARE"
+    title: str = ""
+    image_prompt: str = Field(..., min_length=3)
+    negative_prompt: str = ""
+    character_ids: list[str] = Field(default_factory=list)
+    object_ids: list[str] = Field(default_factory=list)
+    character_description: str = ""
+    lighting_environment: str = ""
+    foreground_background: str = ""
+    aspect_ratio: str = "9:16"
+
+
+class BulkImageStartRequest(BaseModel):
+    project_id: int | None = None
+    story_title: str = ""
+    scenes: list[BulkSceneInput] = Field(default_factory=list)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    retry_delay_seconds: int = Field(default=3, ge=0, le=30)
+    timeout_seconds: int = Field(default=60, ge=15, le=180)
+
+
+class BulkSceneStatusRead(BaseModel):
+    scene_id: int | None = None
+    scene_number: int
+    story_phase: str
+    title: str
+    image_prompt: str
+    negative_prompt: str = ""
+    character_ids: list[str] = Field(default_factory=list)
+    object_ids: list[str] = Field(default_factory=list)
+    character_description: str = ""
+    environment_description: str = ""
+    aspect_ratio: str = "9:16"
+    status: str  # pending | running | completed | failed | skipped
+    attempts: int = 0
+    image_url: str = ""
+    metadata_url: str = ""
+    image_format: str = ""
+    width: int = 0
+    height: int = 0
+    file_size_bytes: int = 0
+    error_message: str = ""
+    updated_at: str = ""
+
+
+class BulkImageJobRead(BaseModel):
+    job_id: str
+    project_id: int | None = None
+    story_title: str
+    story_slug: str
+    status: str
+    total_scenes: int
+    completed_scenes: int
+    failed_scenes: int
+    pending_scenes: int
+    current_scene_number: int | None = None
+    manifest_url: str = ""
+    error_message: str = ""
+    scenes: list[BulkSceneStatusRead] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+
 
 class ProviderStatusResponse(BaseModel):
     active_text_provider: str

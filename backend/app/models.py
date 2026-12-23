@@ -148,3 +148,26 @@ class OrchestrationJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class BulkImageJob(Base):
+    """Persists bulk Meta AI image generation job state across restarts."""
+
+    __tablename__ = "bulk_image_jobs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    story_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    story_slug: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)  # pending | running | paused | completed | failed | cancelled
+    total_scenes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_scene_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_retries: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    retry_delay_seconds: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    manifest_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    scenes_state_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

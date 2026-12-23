@@ -200,6 +200,49 @@ export interface OrchestrationJob {
   updated_at: string;
 }
 
+export interface BulkSceneStatus {
+  scene_id: number | null;
+  scene_number: number;
+  story_phase: string;
+  title: string;
+  image_prompt: string;
+  negative_prompt: string;
+  character_ids: string[];
+  object_ids: string[];
+  character_description: string;
+  environment_description: string;
+  aspect_ratio: string;
+  status: "pending" | "running" | "completed" | "failed" | "skipped";
+  attempts: number;
+  image_url: string;
+  metadata_url: string;
+  image_format: string;
+  width: number;
+  height: number;
+  file_size_bytes: number;
+  error_message: string;
+  updated_at: string;
+}
+
+export interface BulkImageJob {
+  job_id: string;
+  project_id: number | null;
+  story_title: string;
+  story_slug: string;
+  status: string;
+  total_scenes: number;
+  completed_scenes: number;
+  failed_scenes: number;
+  pending_scenes: number;
+  current_scene_number: number | null;
+  manifest_url: string;
+  error_message: string;
+  scenes: BulkSceneStatus[];
+  created_at: string;
+  updated_at: string;
+}
+
+
 
 
 

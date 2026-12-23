@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Plus, Save, Sparkles, Upload, UserCheck } from "lucide-react";
 import { api } from "../api/client";
+import { BulkImageGeneratorSection } from "../components/BulkImageGeneratorSection";
 import type { CharacterProfile, FinalQcReport, Project, Scene } from "../types/studio";
 
 interface StoryboardStudioProps {
@@ -156,6 +157,8 @@ export function StoryboardStudio({
           {errorMessage}
         </div>
       )}
+
+      <BulkImageGeneratorSection project={project} sceneCount={scenes.length} />
 
       {(() => {
         if (!project.qc_report_json) return null;

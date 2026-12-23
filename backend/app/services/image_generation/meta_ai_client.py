@@ -1,12 +1,18 @@
 import base64
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import struct
+import tempfile
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserManager
+from app.services.image_generation.browser_manager import (
+    BrowserConnectionError,
+    BrowserManager,
+    BrowserSession,
+)
 
 META_AI_URL = "https://www.meta.ai/"
 
@@ -225,17 +231,23 @@ class MetaAiClient:
         prompt: str,
         timeout_seconds: int = 60,
         output_dir: Path | None = None,
+        public_url_prefix: str | None = None,
+        reuse_session: BrowserSession | None = None,
+        extra_metadata: dict | None = None,
     ) -> MetaAiImageGenerationReport:
         """
         Submit ONE prompt to Meta AI, wait for the generated image, download and validate it.
-        Saves without overwriting existing files under media_storage/output/image_generation_test/.
+        Saves without overwriting existing files.
         """
-        session = None
+        session = reuse_session
+        owns_session = reuse_session is None
         target_dir = output_dir or (settings.media_root_path / "output" / "image_generation_test")
         target_dir.mkdir(parents=True, exist_ok=True)
+        url_prefix = (public_url_prefix or "/media/output/image_generation_test").rstrip("/")
 
         try:
-            session = await self.browser_manager.connect()
+            if session is None:
+                session = await self.browser_manager.connect()
             page = session.page
 
             await page.goto(META_AI_URL, wait_until="domcontentloaded", timeout=25000)
@@ -352,19 +364,23 @@ class MetaAiClient:
             candidate.write_bytes(raw_bytes)
             file_size = candidate.stat().st_size
 
-            # Save metadata.json (never overwrite previous entries; store list or latest + history)
+            # Save metadata.json atomically (never store absolute OS paths or auth tokens)
             meta_file = target_dir / "metadata.json"
+            rel_img = f"{url_prefix}/{candidate.name}"
+            rel_meta = f"{url_prefix}/metadata.json"
             entry = {
                 "prompt": prompt,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "status": "completed",
                 "file_name": candidate.name,
-                "file_path": str(candidate),
+                "image_url": rel_img,
                 "image_format": ext,
                 "width": width,
                 "height": height,
                 "file_size_bytes": file_size,
             }
+            if extra_metadata:
+                entry.update(extra_metadata)
             existing_meta: list[dict] = []
             if meta_file.exists():
                 try:
@@ -374,10 +390,16 @@ class MetaAiClient:
                 except Exception:
                     existing_meta = []
             existing_meta.append(entry)
-            meta_file.write_text(json.dumps(existing_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            fd, tmp_name = tempfile.mkstemp(dir=str(target_dir), prefix=".meta_", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(existing_meta, ensure_ascii=False, indent=2))
+                os.replace(tmp_name, meta_file)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+                raise
 
-            rel_img = f"/media/output/image_generation_test/{candidate.name}"
-            rel_meta = "/media/output/image_generation_test/metadata.json"
             return MetaAiImageGenerationReport(
                 status="completed",
                 prompt=prompt,
@@ -401,4 +423,5 @@ class MetaAiClient:
                 error_message=f"Image generation failed: {exc}",
             )
         finally:
-            await self.browser_manager.close(session)
+            if owns_session:
+                await self.browser_manager.close(session)

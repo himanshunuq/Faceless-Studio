@@ -1,6 +1,7 @@
 import type {
   Asset,
   AssetType,
+  BulkImageJob,
   CharacterProfile,
   DashboardStats,
   ExportJob,
@@ -202,6 +203,49 @@ export const api = {
 
   listOrchestrationJobs: () =>
     request<OrchestrationJob[]>("/api/orchestrate"),
+
+  listBulkImageJobs: (projectId?: number) =>
+    request<BulkImageJob[]>(
+      projectId !== undefined
+        ? `/api/images/bulk?project_id=${projectId}`
+        : "/api/images/bulk"
+    ),
+
+  startBulkImageGeneration: (payload: {
+    project_id?: number;
+    story_title?: string;
+    max_retries?: number;
+    retry_delay_seconds?: number;
+    timeout_seconds?: number;
+  }) =>
+    request<BulkImageJob>("/api/images/bulk/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBulkImageJob: (jobId: string) =>
+    request<BulkImageJob>(`/api/images/bulk/${jobId}`),
+
+  pauseBulkImageJob: (jobId: string) =>
+    request<BulkImageJob>(`/api/images/bulk/${jobId}/pause`, {
+      method: "POST",
+    }),
+
+  resumeBulkImageJob: (jobId: string) =>
+    request<BulkImageJob>(`/api/images/bulk/${jobId}/resume`, {
+      method: "POST",
+    }),
+
+  retryFailedBulkImages: (jobId: string) =>
+    request<BulkImageJob>(`/api/images/bulk/${jobId}/retry-failed`, {
+      method: "POST",
+    }),
+
+  cancelBulkImageJob: (jobId: string) =>
+    request<BulkImageJob>(`/api/images/bulk/${jobId}/cancel`, {
+      method: "POST",
+    }),
 
   updateScene: (projectId: number, sceneId: number, payload: Partial<Scene>) =>
     request<Scene>(`/api/projects/${projectId}/scenes/${sceneId}`, {

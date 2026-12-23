@@ -5,7 +5,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
-from app.routers import assets, browser_test, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
+from app.models import BulkImageJob
+from app.routers import assets, browser_test, bulk_images, characters, exports, integrations, orchestrator, projects, review, scenes, studio_ai
 from app.seed import seed_initial_data
 
 
@@ -16,6 +17,13 @@ async def lifespan(_: FastAPI):
     ensure_schema_migrations(engine)
     with SessionLocal() as db:
         seed_initial_data(db)
+        # Mark any interrupted running bulk jobs as paused so they can be resumed safely
+        interrupted = db.query(BulkImageJob).filter(BulkImageJob.status == "running").all()
+        for j in interrupted:
+            j.status = "paused"
+            j.error_message = "Interrupted by backend restart; ready to resume."
+        if interrupted:
+            db.commit()
     yield
 
 
@@ -47,6 +55,7 @@ app.include_router(review.router)
 app.include_router(integrations.router)
 app.include_router(orchestrator.router)
 app.include_router(browser_test.router)
+app.include_router(bulk_images.router)
 
 
 @app.get("/")
