@@ -268,7 +268,11 @@ def fallback_story_script_payload(
         p_durs = [base + (1 if i < rem else 0) for i in range(6)]
 
     hook_line = hook_question.strip() or f"{title} का ये राज़ आपको चौंका देगा!"
-    seekh_line = "लालच और जल्दबाज़ी हमेशा मुसीबत लाती है, समझदारी से ही जीत होती है! ऐसे ही मज़ेदार कहानियों के लिए सब्सक्राइब करें।"
+    seekh_line = (
+        "लालच और जल्दबाज़ी हमेशा मुसीबत लाती है, समझदारी से ही जीत होती है! ऐसे ही मज़ेदार कहानियों के लिए सब्सक्राइब करें।"
+        if is_tuntun
+        else f"यही था {title or 'इस विषय'} का पूरा सच! ऐसे और मज़ेदार एक्सप्लेनर वीडियो के लिए सब्सक्राइब करें।"
+    )
 
     if language.startswith("hi") and not is_tuntun:
         clean_title = (title or hook_question or "Topic").strip()
@@ -692,7 +696,11 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
                 "character_description": visible_char_desc,
                 "character_actions": action_detail,
                 "object_position": "Center foreground" if o_ids else "Not present in frame",
-                "foreground_background": f"Foreground: {action_detail}; Background: sunlit forest canopy",
+                "foreground_background": (
+                    f"Foreground: {action_detail}; Background: sunlit forest canopy"
+                    if _is_tuntun_story_topic(f"{handoff.get('title', '')} {action_detail}")
+                    else f"Foreground: {action_detail}; Background: clean topic-matched environment matching the scene"
+                ),
                 "camera_angle": cam,
                 "lighting_environment": light,
                 "visual_style": visual_style,

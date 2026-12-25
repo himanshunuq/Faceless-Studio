@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Clock, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { Agent1IntakeSection } from "../components/Agent1IntakeSection";
+import { VisualSupervisorPanel } from "../components/VisualSupervisorPanel";
 import type {
   BulkAudioJob,
   BulkImageJob,
@@ -1155,6 +1156,8 @@ export function DashboardOverview({
           )}
         </div>
       </section>
+
+      <VisualSupervisorPanel projectId={activeProject?.id ?? null} />
     </div>
   );
 }

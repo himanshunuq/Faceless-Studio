@@ -148,9 +148,13 @@ def extract_agent4_tasks(
     return tasks
 
 
+from app.services.agents.visual_supervisor import sync_bulk_job_completion_status
+
+
 def _to_job_read(job: BulkImageJob) -> BulkImageJobRead:
     raw_scenes = json.loads(job.scenes_state_json or "[]")
     scenes = [BulkSceneStatusRead(**s) for s in raw_scenes]
+    synced_status, _ = sync_bulk_job_completion_status(job.status, raw_scenes)
     completed = sum(1 for s in scenes if s.status == "completed")
     failed = sum(1 for s in scenes if s.status == "failed")
     pending = sum(1 for s in scenes if s.status in ("pending", "running"))
@@ -159,7 +163,7 @@ def _to_job_read(job: BulkImageJob) -> BulkImageJobRead:
         project_id=job.project_id,
         story_title=job.story_title,
         story_slug=job.story_slug,
-        status=job.status,
+        status=synced_status,
         total_scenes=job.total_scenes,
         completed_scenes=completed,
         failed_scenes=failed,

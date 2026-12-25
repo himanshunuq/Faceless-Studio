@@ -912,25 +912,88 @@ def test_agents_1_to_5_prompt_and_scene_image_alignment_end_to_end(tmp_path: Pat
 
 
 def test_orchestrator_auto_start_images_handoff(tmp_path: Path):
-    """Verify MasterOrchestrator automatically triggers Agent 4 (bulk_image_manager.start_job) when auto_start_images=True."""
+    """Verify MasterOrchestrator blocks Meta AI auto-start on LLM fallback and proceeds only when AI succeeds."""
     _, SessionLocal = _make_test_client(tmp_path)
     with SessionLocal() as db:
         with patch(
             "app.services.image_generation.image_generation_manager.bulk_image_manager.start_job"
         ) as mock_start_img:
-            job = asyncio.run(
-                master_orchestrator.start_pipeline(
-                    OrchestrateRequest(
-                        topic="How Chocolate are Prepared",
-                        title="Chocolate Science",
-                        language="hi",
-                        platform_target="youtube_shorts",
-                        target_duration_seconds=40,
-                        auto_start_images=True,
-                    ),
-                    db,
+            # 1. When AI stages fall back to templates, auto Meta AI generation MUST be blocked
+            async def _offline(*args, **kwargs):
+                return None, "offline"
+
+            with patch(
+                "app.services.providers.gemini_service.shared_gemini_service.generate_json",
+                side_effect=_offline,
+            ):
+                blocked_job = asyncio.run(
+                    master_orchestrator.start_pipeline(
+                        OrchestrateRequest(
+                            topic="How Chocolate are Prepared",
+                            title="Chocolate Science",
+                            language="hi",
+                            platform_target="youtube_shorts",
+                            target_duration_seconds=40,
+                            auto_start_images=True,
+                        ),
+                        db,
+                    )
                 )
+            assert blocked_job.status == "failed"
+            assert "blocked auto meta ai" in (blocked_job.error_message or "").lower()
+            assert mock_start_img.call_count == 0
+
+            # 2. When AI stages succeed (mocked gemini source), auto_start_images proceeds cleanly
+            from app.services.providers.text_providers import (
+                fallback_story_script_payload,
+                fallback_structured_storyboard,
             )
+
+            mock_payload = fallback_story_script_payload(
+                "Chocolate Science",
+                "How is chocolate made?",
+                "Step-by-step science",
+                "hi",
+                target_duration_seconds=40,
+            )
+            mock_handoff = mock_payload.get("handoff") or mock_payload
+            mock_scenes = fallback_structured_storyboard(mock_handoff, "3D animated style")
+
+            async def _fake_research(*args, **kwargs):
+                return ([{"title": "Chocolate Science", "hook_question": "How is chocolate made?"}], "gemini", "p")
+
+            async def _fake_script(*args, **kwargs):
+                return ({"script_text": "test script", "handoff": mock_handoff}, "gemini", "p")
+
+            async def _fake_storyboard(*args, **kwargs):
+                return (mock_scenes, "gemini", "p")
+
+            async def _fake_img_prompts(scenes, *args, **kwargs):
+                return (scenes, "gemini")
+
+            async def _fake_anim_prompts(scenes, *args, **kwargs):
+                return (scenes, "gemini")
+
+            with (
+                patch("app.services.orchestrator.ResearchAgent.run", side_effect=_fake_research),
+                patch("app.services.orchestrator.ContentScriptAgent.run", side_effect=_fake_script),
+                patch("app.services.orchestrator.ScenePlanningAgent.run", side_effect=_fake_storyboard),
+                patch("app.services.orchestrator.ImagePromptAgent.enrich_storyboard", side_effect=_fake_img_prompts),
+                patch("app.services.orchestrator.AnimationPromptAgent.enrich_storyboard", side_effect=_fake_anim_prompts),
+            ):
+                job = asyncio.run(
+                    master_orchestrator.start_pipeline(
+                        OrchestrateRequest(
+                            topic="How Chocolate are Prepared",
+                            title="Chocolate Science",
+                            language="hi",
+                            platform_target="youtube_shorts",
+                            target_duration_seconds=40,
+                            auto_start_images=True,
+                        ),
+                        db,
+                    )
+                )
             assert job.status == "completed"
             assert mock_start_img.call_count == 1
             called_req = mock_start_img.call_args[0][0]
