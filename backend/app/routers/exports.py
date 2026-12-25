@@ -113,6 +113,8 @@ def render_project_video(
         include_subtitles=payload.include_subtitles,
         bgm_volume=payload.bgm_volume,
         use_images_as_fallback=payload.use_images_as_fallback,
+        audio_mode=payload.audio_mode,
+        include_subscribe_overlay=payload.include_subscribe_overlay,
     )
 
     job = ExportJob(

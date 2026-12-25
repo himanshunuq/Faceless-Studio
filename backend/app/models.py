@@ -22,7 +22,8 @@ class Project(Base):
     status: Mapped[str] = mapped_column(String(40), default="not_started", nullable=False)
     hook_line: Mapped[str] = mapped_column(Text, default="", nullable=False)
     seekh: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=56, nullable=False)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    audio_mode: Mapped[str] = mapped_column(String(30), default="narrator", nullable=False)  # narrator | character_voice
     script_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     script_approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     seo_title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
@@ -151,7 +152,8 @@ class OrchestrationJob(Base):
     language: Mapped[str] = mapped_column(String(20), default="hi", nullable=False)
     platform_target: Mapped[str] = mapped_column(String(50), default="youtube_shorts", nullable=False)
     visual_style: Mapped[str] = mapped_column(String(200), default="High-quality 3D animated family-friendly cartoon style, vertical 9:16", nullable=False)
-    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=38, nullable=False)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    audio_mode: Mapped[str] = mapped_column(String(30), default="narrator", nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="running", nullable=False)  # running | completed | failed | qc_failed
     current_stage: Mapped[str] = mapped_column(String(40), default="research", nullable=False)
     stage_statuses_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)

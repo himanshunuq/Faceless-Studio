@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # Browser Automation Connection Settings (Meta AI inspection)
     chrome_cdp_url: str = ""
     chrome_executable_path: str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    chrome_profile_dir: str = "./chrome_automation_profile"
+    chrome_profile_dir: str = str(Path.home() / "chrome-flow-profile")
     browser_headless: bool = False
 
     model_config = SettingsConfigDict(

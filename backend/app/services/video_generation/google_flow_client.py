@@ -1,11 +1,20 @@
 import asyncio
 import base64
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 from typing import Literal
 
+from app.services.video_generation.image_hash import (
+    compute_dhash_from_bytes,
+    compute_dhash_from_file,
+    hamming_distance,
+)
 
-FLOW_URL = "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126"
+logger = logging.getLogger(__name__)
+
+
+FLOW_URL = "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f"
 FLOW_ALLOWED_EDITOR_PATH_PREFIXES = ("/fx/tools/flow", "/project/")
 FLOW_NON_EDITOR_PATH_PREFIXES = ("/about", "/pricing", "/faq", "/terms", "/privacy")
 
@@ -318,10 +327,78 @@ class GoogleFlowClient:
         except Exception:
             return []
 
+    async def _find_attached_start_thumb(self, page):
+        """Locate the attached Start frame thumbnail inside Google Flow's prompt bar."""
+        candidates = [
+            page.locator("flow-image-ingredient-chip img.chip-image").first,
+            page.locator("button[aria-label='Image ingredient'] img").first,
+            page.locator("button:has-text('Start') img").first,
+            page.locator(
+                "xpath=//button[contains(@aria-label, 'Swap')]/ancestor::div[position()<=3][1]//img"
+            ).first,
+            page.locator(
+                "xpath=//div[@role='textbox' and @aria-label='What do you want to create?']"
+                "/ancestor::div[position()<=4][1]//img"
+            ).first,
+            page.locator("form img, [contenteditable='true'] ~ div img").first,
+        ]
+        for loc in candidates:
+            try:
+                if await loc.count() > 0 and await loc.is_visible():
+                    return loc
+            except Exception:
+                continue
+        return None
+
+    async def _attach_tile_via_animate(self, page, new_tile_src: str) -> bool:
+        """Hover the newly uploaded tile in the grid, click 3-dots ('More options') -> 'Animate'."""
+        tile_img = page.locator(f"img[src='{new_tile_src}']").first
+        if await tile_img.count() == 0:
+            return False
+        await tile_img.scroll_into_view_if_needed()
+        await tile_img.hover()
+        await asyncio.sleep(0.5)
+
+        # Find the tile card container that holds 'More options' and 'Animate' buttons
+        tile_card = tile_img.locator(
+            "xpath=ancestor::*[.//button[@aria-label='More options']][1]"
+        ).first
+
+        # Primary (exact user workflow): click 3-dot menu ('More options') -> click 'Animate'
+        more_btn = tile_card.locator("button[aria-label='More options']").first
+        if await more_btn.count() > 0 and await more_btn.is_visible():
+            await more_btn.click()
+            await asyncio.sleep(0.5)
+            menu_pane = page.locator(".cdk-overlay-pane").last
+            animate_item = menu_pane.locator(
+                "[role='menuitem']:has-text('Animate'), button:has-text('Animate')"
+            ).first
+            if await animate_item.count() > 0 and await animate_item.is_visible():
+                await animate_item.click()
+                await asyncio.sleep(0.9)
+                return True
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.2)
+
+        # Fallback: direct 'Animate' icon button on the same tile
+        direct_animate = tile_card.locator("button[aria-label='Animate']").first
+        if await direct_animate.count() > 0 and await direct_animate.is_visible():
+            await direct_animate.click()
+            await asyncio.sleep(0.9)
+            return True
+        return False
+
     async def _upload_scene_image(self, page, img_file: Path) -> None:
-        """Upload scene image and explicitly select the newly uploaded thumbnail in the Start frame."""
-        # 1. Clear any previously attached Start frame thumbnail so stale image is never reused
+        """
+        Upload scene image to Google Flow and attach it to the prompt bar using:
+        1) '+' Add media menu -> 'Upload' (native file chooser)
+        2) Wait for the newly uploaded tile to appear in the 'Today' grid (unique flow.google.com/asb URL)
+        3) Hover that tile -> click 3-dots ('More options') -> click 'Animate'
+        4) Verify the Start frame chip mounted in the prompt bar + dHash match.
+        """
+        # 1. Clear any previously attached Start frame chip so stale image is never reused
         for clear_sel in (
+            "flow-image-ingredient-chip button[aria-label='Image ingredient']",
             "button[aria-label*='Remove start' i]",
             "button[aria-label*='Clear start' i]",
             "button[aria-label*='Remove frame' i]",
@@ -332,89 +409,192 @@ class GoogleFlowClient:
                 await clr.click()
                 await asyncio.sleep(0.4)
 
-        # 2. Open Start frame picker (do not blindly upload to hidden library input without attaching)
-        opened = False
-        for opener_sel in (
-            "button:has-text('Start')",
-            "button[aria-label='Add ingredients to the prompt box']",
-            "button[aria-label='Add media menu']",
-        ):
-            loc = page.locator(opener_sel).first
-            if await loc.count() > 0 and await loc.is_visible():
-                await loc.click()
-                await asyncio.sleep(0.8)
-                opened = True
-                break
+        # 2. Ensure any stale overlay is closed
+        try:
+            panes = page.locator(".cdk-overlay-pane")
+            for _ in range(2):
+                if await panes.count() > 0:
+                    await page.keyboard.press("Escape")
+                    await asyncio.sleep(0.25)
+                else:
+                    break
+        except Exception:
+            pass
 
-        if not opened:
+        # 3. Primary workflow: '+' Add media menu -> Upload -> wait for new grid tile -> 3-dots -> Animate
+        add_menu_btn = page.locator("button[aria-label='Add media menu']").first
+        used_direct_upload = False
+        new_tile_src = ""
+        if await add_menu_btn.count() > 0 and await add_menu_btn.is_visible():
+            try:
+                raw_before = await self._collect_tile_img_urls(page)
+                before_tile_srcs = set(raw_before) if isinstance(raw_before, list) else set()
+            except Exception:
+                before_tile_srcs = set()
+
+            await add_menu_btn.click()
+            await asyncio.sleep(0.5)
+            menu_pane = page.locator(".cdk-overlay-pane").last
+            upload_item = menu_pane.locator(
+                "[role='menuitem']:has-text('Upload'), button:has-text('Upload')"
+            ).first
+            if await upload_item.count() > 0 and await upload_item.is_visible():
+                try:
+                    async with page.expect_file_chooser(timeout=10000) as fc_info:
+                        await upload_item.click()
+                    fc = await fc_info.value
+                    await fc.set_files(str(img_file))
+                    used_direct_upload = True
+                except Exception as exc:
+                    logger.warning("Direct Add media menu upload failed, falling back to Start picker: %s", exc)
+                    try:
+                        await page.keyboard.press("Escape")
+                        await asyncio.sleep(0.2)
+                    except Exception:
+                        pass
+            else:
+                try:
+                    await page.keyboard.press("Escape")
+                    await asyncio.sleep(0.2)
+                except Exception:
+                    pass
+
+        if used_direct_upload:
+            for _ in range(50):
+                await asyncio.sleep(0.5)
+                try:
+                    raw_cur = await self._collect_tile_img_urls(page)
+                    cur_tile_srcs = raw_cur if isinstance(raw_cur, list) else []
+                except Exception:
+                    cur_tile_srcs = []
+                added_tiles = [s for s in cur_tile_srcs if s not in before_tile_srcs]
+                if added_tiles:
+                    new_tile_src = added_tiles[0]
+                    break
+
+            if not new_tile_src:
+                raise FlowPreSubmitError(
+                    "Newly uploaded scene image did not appear in Google Flow media picker; "
+                    "refusing to select an existing/stale thumbnail."
+                )
+
+            attached_ok = await self._attach_tile_via_animate(page, new_tile_src)
+            if not attached_ok:
+                raise FlowPreSubmitError(
+                    "Uploaded image appeared in Google Flow grid, but clicking 3-dots -> 'Animate' failed."
+                )
+        else:
+            # Fallback: Start frame modal ('Select a frame image')
+            opened = False
+            for opener_sel in (
+                "button:has-text('Start')",
+                "button[aria-label='Add ingredients to the prompt box']",
+            ):
+                loc = page.locator(opener_sel).first
+                if await loc.count() > 0 and await loc.is_visible():
+                    await loc.click()
+                    await asyncio.sleep(0.8)
+                    opened = True
+                    break
+
+            if not opened:
+                raise FlowPreSubmitError(
+                    "Google Flow image upload trigger not found; cannot upload required scene image."
+                )
+
+            overlay = page.locator(".cdk-overlay-pane:has-text('Select a frame image')").last
+            if await overlay.count() == 0:
+                overlay = page.locator(".cdk-overlay-pane").last
+            if await overlay.count() == 0:
+                overlay = page.locator(".cdk-overlay-container").last
+
+            before_srcs = set(await self._collect_overlay_img_srcs(overlay))
+            row_locator = overlay.locator(f"button:has-text('{img_file.name}')")
+            before_row_count = await row_locator.count()
+
+            file_input = overlay.locator(", ".join(FILE_INPUT_SELECTORS)).first
+            if await file_input.count() > 0:
+                await file_input.set_input_files(str(img_file))
+            else:
+                upload_btn = overlay.locator("button:has-text('Upload media')").first
+                if await upload_btn.count() == 0:
+                    raise FlowPreSubmitError(
+                        "Google Flow 'Upload media' button not found inside Start frame picker; "
+                        "cannot upload required scene image."
+                    )
+                async with page.expect_file_chooser(timeout=10000) as fc_info:
+                    await upload_btn.click()
+                fc = await fc_info.value
+                await fc.set_files(str(img_file))
+
+            new_src = ""
+            new_row_appeared = False
+            for _ in range(36):
+                await asyncio.sleep(0.5)
+                try:
+                    if await row_locator.count() > before_row_count:
+                        new_row_appeared = True
+                        break
+                except Exception:
+                    pass
+                cur_srcs = await self._collect_overlay_img_srcs(overlay)
+                added = [s for s in cur_srcs if s not in before_srcs]
+                if added:
+                    new_src = added[0]
+                    break
+
+            if not new_row_appeared and not new_src:
+                raise FlowPreSubmitError(
+                    "Newly uploaded scene image did not appear in Google Flow media picker; "
+                    "refusing to select an existing/stale thumbnail."
+                )
+
+            if new_row_appeared:
+                new_row = row_locator.first
+                if await new_row.is_visible():
+                    await new_row.click()
+                    await asyncio.sleep(0.8)
+            elif new_src:
+                new_thumb = overlay.locator(f"img[src='{new_src}']").first
+                if await new_thumb.count() > 0 and await new_thumb.is_visible():
+                    await new_thumb.click()
+                    await asyncio.sleep(0.6)
+
+            add_to_prompt = overlay.locator("button:has-text('Add to prompt')").first
+            if await add_to_prompt.count() > 0 and await add_to_prompt.is_visible():
+                for _ in range(6):
+                    if await add_to_prompt.is_enabled():
+                        break
+                    await asyncio.sleep(0.3)
+                await add_to_prompt.click()
+                await asyncio.sleep(1.0)
+
+        # Verify Start frame thumbnail mounted inside the prompt bar (poll up to 4s)
+        attached_thumb = None
+        for _ in range(8):
+            attached_thumb = await self._find_attached_start_thumb(page)
+            if attached_thumb is not None:
+                break
+            await asyncio.sleep(0.5)
+
+        if attached_thumb is None:
             raise FlowPreSubmitError(
-                "Google Flow image upload trigger not found; cannot upload required scene image."
+                "Uploaded image was not attached to Google Flow Start frame; aborting before Generate."
             )
 
-        overlay = page.locator(".cdk-overlay-container").last
-        before_srcs = set(await self._collect_overlay_img_srcs(overlay))
-
-        # 3. Upload the new image inside the opened picker
-        file_input = overlay.locator(", ".join(FILE_INPUT_SELECTORS)).first
-        if await file_input.count() == 0:
-            file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
-
-        if await file_input.count() > 0:
-            await file_input.set_input_files(str(img_file))
-        else:
-            upload_btn = page.locator(
-                ".cdk-overlay-container button:has-text('Upload media'), button:has-text('Upload media')"
-            ).first
-            if await upload_btn.count() == 0:
-                raise FlowPreSubmitError(
-                    "Google Flow 'Upload media' button not found; cannot upload required scene image."
-                )
-            async with page.expect_file_chooser(timeout=10000) as fc_info:
-                await upload_btn.click()
-            fc = await fc_info.value
-            await fc.set_files(str(img_file))
-
-        # 4. Wait for the newly uploaded thumbnail to appear in the overlay and click it explicitly
-        new_src = ""
-        for _ in range(20):
-            await asyncio.sleep(0.5)
-            cur_srcs = await self._collect_overlay_img_srcs(overlay)
-            added = [s for s in cur_srcs if s not in before_srcs]
-            if added:
-                new_src = added[0]
-                break
-
-        if new_src:
-            new_thumb = overlay.locator(f"img[src='{new_src}']").first
-            if await new_thumb.count() > 0 and await new_thumb.is_visible():
-                await new_thumb.click()
-                await asyncio.sleep(0.6)
-        else:
-            # Fallback: click the very first media card in the picker (newest upload)
-            first_thumb = overlay.locator("img").first
-            if await first_thumb.count() > 0 and await first_thumb.is_visible():
-                await first_thumb.click()
-                await asyncio.sleep(0.6)
-
-        # 5. Click 'Add to prompt' if still visible
-        add_to_prompt = page.locator(
-            ".cdk-overlay-container button:has-text('Add to prompt'), button:has-text('Add to prompt')"
-        ).first
-        if await add_to_prompt.count() > 0 and await add_to_prompt.is_visible():
-            await add_to_prompt.click()
-            await asyncio.sleep(0.8)
-
-        # 6. Verify Start frame now has an attached image (Start text-only button is replaced or thumbnail exists)
-        start_btn = page.locator("button:has-text('Start')").first
-        if await start_btn.count() > 0 and await start_btn.is_visible():
-            has_img = await start_btn.locator("img").count() > 0
-            if not has_img:
-                # Some Flow layouts place the thumbnail adjacent to Start inside the prompt box
-                prompt_imgs = await page.locator("form img, [contenteditable='true'] ~ div img").count()
-                if prompt_imgs == 0 and not new_src:
+        expected_dh = compute_dhash_from_file(img_file)
+        if expected_dh is not None and hasattr(attached_thumb, "screenshot"):
+            try:
+                thumb_bytes = await attached_thumb.screenshot()
+                actual_dh = compute_dhash_from_bytes(thumb_bytes)
+                if actual_dh is not None and hamming_distance(expected_dh, actual_dh) > 18:
                     raise FlowPreSubmitError(
-                        "Uploaded image was not attached to Google Flow Start frame; aborting before Generate."
+                        "Attached Start frame thumbnail does not match scene image (dHash mismatch); aborting before Generate."
                     )
+            except FlowPreSubmitError:
+                raise
+            except Exception as exc:
+                logger.warning("Start thumbnail dHash verification skipped: %s", exc)
 
     async def generate_scene_video(
         self,
@@ -451,13 +631,37 @@ class GoogleFlowClient:
                 raise FlowPreSubmitError("Google Flow prompt input not found on page.")
 
             await prompt_box.click()
-            await prompt_box.fill(prompt)
+            await asyncio.sleep(0.2)
+            try:
+                await page.keyboard.press("Meta+A")
+                await page.keyboard.press("Backspace")
+                await page.keyboard.insert_text(prompt)
+                await asyncio.sleep(0.3)
+                entered_text = ((await prompt_box.inner_text()) or "").strip()
+            except Exception:
+                entered_text = ""
+
+            if not entered_text:
+                await prompt_box.fill(prompt)
+                await asyncio.sleep(0.3)
+                entered_text = ((await prompt_box.inner_text()) or "").strip()
+
+            if not entered_text:
+                raise FlowPreSubmitError(
+                    "Failed to enter animation prompt into Google Flow ProseMirror textbox; aborting before Generate."
+                )
 
             existing_urls, existing_tile_imgs = await self._snapshot_existing_videos(page, exclude_urls=exclude_urls)
             gen_btn = await self._find_first_visible(page, GENERATE_BUTTON_SELECTORS, timeout_ms=5000)
             if gen_btn is None:
                 raise FlowPreSubmitError("Google Flow Generate button not found.")
-            if not await gen_btn.is_enabled():
+            gen_enabled = False
+            for _ in range(10):
+                if await gen_btn.is_enabled():
+                    gen_enabled = True
+                    break
+                await asyncio.sleep(0.3)
+            if not gen_enabled:
                 raise FlowPreSubmitError("Google Flow Generate button is disabled; prompt or image may be incomplete.")
 
             await gen_btn.click()

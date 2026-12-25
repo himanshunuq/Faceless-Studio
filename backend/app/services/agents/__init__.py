@@ -229,10 +229,15 @@ def _build_handoff_from_parsed(
                 )
             )
 
+    hook_val = str(parsed.get("hook_line") or (structured_phases[0].narration if structured_phases else "")).strip()
+    seekh_val = str(parsed.get("seekh") or (structured_phases[-1].narration if structured_phases else "")).strip()
+    if not hook_val or not seekh_val:
+        raise ValueError("StoryHandoffPayload requires non-empty hook_line and seekh.")
+
     return StoryHandoffPayload(
         story_title=str(parsed.get("story_title") or story_title).strip(),
-        hook_line=str(parsed.get("hook_line") or (structured_phases[0].narration if structured_phases else "")).strip(),
-        seekh=str(parsed.get("seekh") or (structured_phases[-1].narration if structured_phases else "")).strip(),
+        hook_line=hook_val,
+        seekh=seekh_val,
         target_duration_seconds=int(parsed.get("target_duration_seconds") or sum(p.duration_seconds for p in structured_phases)),
         language=str(parsed.get("language") or language).strip(),
         aspect_ratio=str(parsed.get("aspect_ratio") or "9:16").strip(),
@@ -418,12 +423,27 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
                 visual_style=str(item.get("visual_style", "3D cartoon animation, vertical 9:16")).strip(),
                 start_pose=str(item.get("start_pose", "")).strip(),
                 end_pose=str(item.get("end_pose", "")).strip(),
+                start_object_state=str(item.get("start_object_state", "")).strip(),
+                end_object_state=str(item.get("end_object_state", "")).strip(),
                 image_prompt=str(item.get("image_prompt", "")).strip(),
                 negative_prompt=str(item.get("negative_prompt", "")).strip(),
                 video_prompt=str(item.get("video_prompt", "")).strip(),
                 duration_seconds=int(item.get("duration_seconds", 7)),
             )
         )
+
+    # Check object state continuity across consecutive scenes
+    for idx in range(1, len(validated)):
+        prev_end_obj = (validated[idx - 1].end_object_state or "").strip().lower()
+        cur_start_obj = (validated[idx].start_object_state or "").strip().lower()
+        if prev_end_obj and cur_start_obj and prev_end_obj != cur_start_obj:
+            raise ValueError(
+                f"Object state discontinuity at Scene {idx + 1}: start_object_state='{cur_start_obj}' != Scene {idx} end_object_state='{prev_end_obj}'."
+            )
+        if cur_start_obj == "gone" and validated[idx].object_ids:
+            raise ValueError(
+                f"Contradiction at Scene {idx + 1}: start_object_state is 'gone' but object_ids={validated[idx].object_ids} is non-empty."
+            )
 
     # Check 6-phase progression in order (allowing multiple scenes per phase)
     distinct_phases: list[str] = []
@@ -619,15 +639,17 @@ class ImagePromptAgent:
                 for cid in c_ids
             ]
 
-            # Deterministic Object Identity Lock (only visible objects)
-            phase_val = str(updated.get("story_phase", ""))
+            # Deterministic Object Identity Lock (per-scene object state; never copy transformation_rules blindly)
+            obj_start_state = str(updated.get("start_object_state") or "").strip().lower()
+            obj_end_state = str(updated.get("end_object_state") or "").strip().lower()
             locked_objs = []
-            for oid in o_ids:
-                obj = obj_map[oid]
-                desc = f"{obj.name}: {obj.size}, {obj.shape}, {obj.color}, {obj.texture}, {obj.visual_appearance}"
-                if phase_val in ("BUILD", "REVEAL") and obj.transformation_rules:
-                    desc += f" ({obj.transformation_rules})"
-                locked_objs.append(desc)
+            if obj_start_state != "gone":
+                for oid in o_ids:
+                    obj = obj_map[oid]
+                    desc = f"{obj.name}: {obj.size}, {obj.shape}, {obj.color}, {obj.texture}, {obj.visual_appearance}"
+                    if obj_start_state or obj_end_state:
+                        desc += f" (state: {obj_start_state or 'present'} -> {obj_end_state or obj_start_state or 'present'})"
+                    locked_objs.append(desc)
 
             extra = enrichment_by_order.get(order_idx, {})
             frame_comp = str(extra.get("frame_composition") or "").strip()
@@ -641,6 +663,8 @@ class ImagePromptAgent:
                 prompt_parts.append("Characters: " + "; ".join(locked_chars))
             if locked_objs:
                 prompt_parts.append("Objects: " + "; ".join(locked_objs))
+            elif obj_start_state == "gone":
+                prompt_parts.append("Object State: No story object present (character has no object/bone).")
             if updated.get("character_actions"):
                 prompt_parts.append(f"Action & Expression: {updated['character_actions']}")
             if updated.get("object_position"):
@@ -758,6 +782,7 @@ class AnimationPromptAgent:
         self,
         scenes: list[dict],
         handoff: StoryHandoffPayload | dict,
+        audio_mode: str = "narrator",
     ) -> tuple[list[dict], str]:
         """
         Convert enriched Agent 4 scenes into detailed, duration-locked animation prompts.
@@ -811,6 +836,7 @@ class AnimationPromptAgent:
                     anim_by_order[int(item["order_index"])] = item
 
         enriched: list[dict] = []
+        seen_video_prompts: set[str] = set()
         for idx, sc in enumerate(scenes, start=1):
             updated = dict(sc)
             order_idx = int(updated.get("order_index", idx))
@@ -823,66 +849,92 @@ class AnimationPromptAgent:
             defaults = _DEFAULT_PHASE_ANIMATIONS.get(phase, _DEFAULT_PHASE_ANIMATIONS["DECLARE"])
             gem = anim_by_order.get(order_idx, {})
 
-            start_pose = str(gem.get("start_pose") or defaults["start_pose"]).strip()
-            char_move = str(gem.get("character_movement") or defaults["character_movement"]).strip()
+            start_pose = str(gem.get("start_pose") or updated.get("start_pose") or defaults["start_pose"]).strip()
+            char_move = str(gem.get("character_movement") or updated.get("character_actions") or defaults["character_movement"]).strip()
             obj_move = (
                 str(gem.get("object_motion") or defaults["object_motion"]).strip()
                 if o_ids
                 else "No story object present in frame"
             )
             env_move = str(gem.get("environmental_motion") or defaults["environmental_motion"]).strip()
-            cam_move = str(gem.get("camera_movement") or defaults["camera_movement"]).strip()
+            cam_move = str(gem.get("camera_movement") or updated.get("camera_angle") or defaults["camera_movement"]).strip()
             pacing = str(gem.get("motion_pacing") or defaults["motion_pacing"]).strip()
-            end_pose = str(gem.get("end_pose") or defaults["end_pose"]).strip()
+            end_pose = str(gem.get("end_pose") or updated.get("end_pose") or defaults["end_pose"]).strip()
             trans = str(gem.get("transition_continuity") or defaults["transition_continuity"]).strip()
 
-            # Enforce visible character identity & object physics lock
+            # Enforce visible character identity & per-scene object state (never copy transformation_rules blindly)
+            obj_start_state = str(updated.get("start_object_state") or "").strip().lower()
+            obj_end_state = str(updated.get("end_object_state") or "").strip().lower()
             char_lock = "; ".join(
                 f"{char_map[cid].name} ({char_map[cid].distinguishing_features})" for cid in c_ids
             )
-            obj_lock = "; ".join(
-                f"{obj_map[oid].name} ({obj_map[oid].size}"
-                + (f", {obj_map[oid].transformation_rules}" if phase in ("BUILD", "REVEAL") and obj_map[oid].transformation_rules else "")
-                + ")"
-                for oid in o_ids
-            )
+            obj_lock = ""
+            if obj_start_state != "gone" and o_ids:
+                obj_lock = "; ".join(
+                    f"{obj_map[oid].name} ({obj_map[oid].size}"
+                    + (
+                        f", state: {obj_start_state or 'present'} -> {obj_end_state or obj_start_state or 'present'}"
+                        if (obj_start_state or obj_end_state)
+                        else (f", {obj_map[oid].transformation_rules}" if phase in ("BUILD", "REVEAL") and obj_map[oid].transformation_rules else "")
+                    )
+                    + ")"
+                    for oid in o_ids
+                )
+
+            # Remove any subscribe button/text mentions from video prompts (contradicts "no text")
+            clean_char_move = re.sub(r"(?i)\bsubscribe\b[^.]*", "", char_move).strip(" .")
+            clean_dlg = re.sub(r"(?i)subscribe[^.।!]*[.।!]?", "", str(updated.get("dialogue_hindi") or "")).strip()
 
             parts = [
-                f"Preserve Agent 4 frame. Duration: {dur} seconds.",
+                f"Duration: {dur} seconds.",
                 f"Start Pose: {start_pose}.",
+                f"Action starts in the first second: {clean_char_move or char_move}.",
             ]
             if char_lock:
-                parts.append(f"Visible Characters: {char_lock}. Character Motion: {char_move}.")
-            else:
-                parts.append(f"Character Motion: {char_move}.")
+                parts.append(f"Visible Characters: {char_lock}.")
             if obj_lock:
                 parts.append(f"Object Physics ({obj_lock}): {obj_move}.")
             else:
-                parts.append(f"Object Motion: {obj_move}.")
+                parts.append("Object State: No story object present in frame (character has no object).")
 
-            speaker_val = str(updated.get("speaker") or "narrator").strip().lower()
-            has_char_dialogue = bool(updated.get("dialogues")) or (speaker_val not in ("", "narrator"))
-            mouth_rule = (
-                "mouth moves in sync with the Hindi dialogue, one speaker at a time"
-                if has_char_dialogue
-                else "mouth closed, reacting expression only"
-            )
+            mode = (audio_mode or "narrator").strip().lower()
+            if mode == "character_voice":
+                spk = str(updated.get("speaker") or "narrator").strip()
+                emo = str(updated.get("emotion") or "expressive").strip()
+                words = clean_dlg.split()
+                if len(words) > 12:
+                    clean_dlg = " ".join(words[:12])
+                if clean_dlg and spk.lower() != "narrator":
+                    audio_rule = (
+                        f"Hindi Dialogue ({spk}, {emo}): \"{clean_dlg}\". "
+                        "mouth moves in sync with the Hindi dialogue, one speaker at a time"
+                    )
+                else:
+                    audio_rule = "no speech, no voices, ambient sound only, mouth closed"
+            else:
+                audio_rule = "no speech, no voices, ambient sound only, mouth closed"
 
             parts.extend([
                 f"Environment: {env_move}.",
-                f"Camera: {cam_move}.",
+                f"Camera (single move): {cam_move}.",
                 f"Pacing: {pacing}.",
                 f"End Pose: {end_pose}.",
                 f"Transition: {trans}.",
-                f"Lip Sync: {mouth_rule}.",
-                "Avoid: no text, no watermark, no extra characters, no changed face, no frozen character.",
+                f"Audio & Lip Sync: {audio_rule}.",
+                "Avoid: no text, no watermark, no subscribe button, no extra characters, no changed face, no frozen character.",
             ])
+
+            video_prompt_str = " ".join(parts)
+            if video_prompt_str in seen_video_prompts:
+                shot_note = str(updated.get("camera_angle") or updated.get("title") or f"beat {order_idx}").strip()
+                video_prompt_str = f"Scene {order_idx} ({shot_note}): {video_prompt_str}"
+            seen_video_prompts.add(video_prompt_str)
 
             updated["start_pose"] = start_pose
             updated["end_pose"] = end_pose
             updated["camera_movement"] = cam_move
             updated["motion_pacing"] = pacing
-            updated["video_prompt"] = " ".join(parts)
+            updated["video_prompt"] = video_prompt_str
             enriched.append(updated)
 
         return enriched, source

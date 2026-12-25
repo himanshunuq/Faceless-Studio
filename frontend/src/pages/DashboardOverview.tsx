@@ -50,7 +50,7 @@ export function DashboardOverview({
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
-    "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126"
+    "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f"
   );
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
@@ -315,9 +315,9 @@ export function DashboardOverview({
     try {
       const orch = await api.runOrchestration({
         topic: finalTopic,
-        language: "hi",
+        language: "hindi",
         platform_target: "youtube_shorts",
-        target_duration_seconds: 45,
+        target_duration_seconds: 60,
         auto_start_images: autoRunImages,
       });
       onSelectProject(orch.project_id);
@@ -391,7 +391,7 @@ export function DashboardOverview({
       const started = await api.startBulkVideoGeneration({
         project_id: activeProject.id,
         story_title: activeProject.title,
-        flow_project_url: autoFlowUrl.trim() || "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126",
+        flow_project_url: autoFlowUrl.trim() || "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f",
         timeout_seconds: 180,
       });
       setVideoJob(started);
@@ -477,6 +477,13 @@ export function DashboardOverview({
       {autoMessage && (
         <div className="rounded-xl border border-[#B6CE8A] bg-[#EDF4DF] px-4 py-2.5 text-xs font-medium text-[#3B4E1C]">
           {autoMessage}
+        </div>
+      )}
+
+      {orchJob?.stage_statuses?.script?.source?.startsWith("fallback") && (
+        <div className="rounded-xl border border-[#FACC15] bg-[#FEF9C3] px-4 py-2.5 text-xs font-semibold text-[#5C4800]">
+          Warning: Gemini script failed — Fallback template script used (
+          {orchJob.stage_statuses.script.source}). Please review the script before generating videos.
         </div>
       )}
 

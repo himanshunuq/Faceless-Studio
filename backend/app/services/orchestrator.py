@@ -120,6 +120,7 @@ class MasterOrchestrator:
                 platform_target=payload.platform_target,
                 target_resolution="1080x1920",
                 target_fps=30,
+                audio_mode=payload.audio_mode,
                 status="in_progress",
             )
             db.add(project)
@@ -132,6 +133,7 @@ class MasterOrchestrator:
             platform_target=payload.platform_target,
             visual_style=payload.visual_style,
             target_duration_seconds=payload.target_duration_seconds,
+            audio_mode=payload.audio_mode,
             status="running",
             current_stage="research",
             stage_statuses_json=json.dumps(_init_stage_statuses()),
@@ -279,7 +281,11 @@ class MasterOrchestrator:
                 _save_progress()
 
                 (scenes, a_src), attempts = await _run_with_transient_retry(
-                    lambda: AnimationPromptAgent().enrich_storyboard(scenes, handoff_model)
+                    lambda: AnimationPromptAgent().enrich_storyboard(
+                        scenes,
+                        handoff_model,
+                        audio_mode=getattr(job, "audio_mode", "narrator"),
+                    )
                 )
                 job.scenes_json = json.dumps(scenes, default=str, ensure_ascii=False)
                 statuses["animation_prompts"] = {"status": "completed", "source": a_src, "attempts": attempts, "error": ""}

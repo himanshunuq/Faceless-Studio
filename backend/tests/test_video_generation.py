@@ -833,7 +833,7 @@ def test_agents_1_to_5_prompt_and_scene_image_alignment_end_to_end(tmp_path: Pat
             for sc in db_scenes:
                 assert sc.image_prompt.strip()
                 assert sc.video_prompt.strip()
-                assert "preserve agent 4 frame" in sc.video_prompt.lower()
+                assert "action starts in the first second" in sc.video_prompt.lower()
 
                 sc_dir = tmp_path / "output" / slug / f"scene_{sc.order_index:02d}"
                 sc_dir.mkdir(parents=True, exist_ok=True)

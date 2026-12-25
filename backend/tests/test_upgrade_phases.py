@@ -91,12 +91,12 @@ def test_phase2_prompt_agents_ref_sheet_and_mouth_sync() -> None:
     assert "character reference sheet" in img_scenes[0]["character_reference_sheet_prompt"].lower()
     assert "no text, no watermark, no logo, no extra main character" in img_scenes[0]["negative_prompt"]
 
-    anim_scenes, _ = asyncio.run(AnimationPromptAgent().enrich_storyboard(img_scenes, handoff))
+    anim_scenes, _ = asyncio.run(AnimationPromptAgent().enrich_storyboard(img_scenes, handoff, audio_mode="character_voice"))
     for sc in anim_scenes:
         vp = sc["video_prompt"].lower()
-        assert "no text, no watermark, no extra characters, no changed face, no frozen character" in vp
+        assert "no text, no watermark, no subscribe button, no extra characters, no changed face, no frozen character" in vp
         if sc["speaker"] == "narrator" and not sc.get("dialogues"):
-            assert "mouth closed, reacting expression only" in vp
+            assert "mouth closed" in vp
         else:
             assert "mouth moves in sync with the hindi dialogue, one speaker at a time" in vp
 

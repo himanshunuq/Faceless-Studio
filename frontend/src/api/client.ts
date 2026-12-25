@@ -394,6 +394,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deduplicateScenePrompts: (projectId: number) =>
+    request<Scene[]>(`/api/projects/${projectId}/scenes/deduplicate-prompts`, {
+      method: "POST",
+    }),
+
   getProviderStatus: () => request<ProviderStatus>("/api/ai/provider-status"),
 
   researchTopics: (payload: {

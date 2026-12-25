@@ -492,3 +492,164 @@ class FinalQualityControlAgent:
             timing_drift_seconds=drift,
             source="deterministic",
         )
+
+    def evaluate_generated_media(
+        self,
+        scenes: list[dict],
+        video_paths: list,
+        audio_paths: list | None = None,
+    ) -> FinalQcReport:
+        """
+        Real media file QC (Agent 6): checks generated MP4 clips and audio files on disk
+        for distinct start frames, resolution/sample-rate consistency, silence/frozen edges,
+        and first-vs-last frame motion/object consistency. Never auto-regenerates.
+        """
+        import json as _json
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import tempfile
+        from app.services.video_generation.image_hash import compute_dhash_from_file, hamming_distance
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        ffprobe_bin = shutil.which("ffprobe")
+        critical_errors: list[str] = []
+        warnings: list[str] = []
+        recommendations: list[QcCorrectionRecommendation] = []
+        checklist: list[QcChecklistItem] = []
+
+        first_frame_hashes: list[tuple[int, int]] = []
+        resolutions: set[str] = set()
+        sample_rates: set[str] = set()
+        dup_start_scenes: list[int] = []
+        static_scenes: list[int] = []
+        silence_scenes: list[int] = []
+        sr_mismatch_scenes: list[int] = []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for idx, vp in enumerate(video_paths, start=1):
+                p = Path(vp)
+                if not p.is_file():
+                    critical_errors.append(f"Scene {idx} video file missing: {p}")
+                    recommendations.append(
+                        QcCorrectionRecommendation(
+                            scene_index=idx,
+                            target_agent="agent5",
+                            problem="Missing generated video file",
+                            reason=f"Expected video at {p}",
+                            suggested_correction=f"Download or regenerate Scene {idx} video.",
+                            regeneration_recommended=False,
+                        )
+                    )
+                    continue
+
+                if ffprobe_bin:
+                    pr = subprocess.run(
+                        [
+                            ffprobe_bin, "-v", "error",
+                            "-show_entries", "stream=codec_type,width,height,sample_rate",
+                            "-of", "json", str(p),
+                        ],
+                        capture_output=True, text=True, check=False,
+                    )
+                    if pr.returncode == 0:
+                        info = _json.loads(pr.stdout or "{}")
+                        streams = info.get("streams") or []
+                        v_st = next((s for s in streams if s.get("codec_type") == "video"), {})
+                        a_st = next((s for s in streams if s.get("codec_type") == "audio"), {})
+                        if v_st.get("width") and v_st.get("height"):
+                            resolutions.add(f"{v_st['width']}x{v_st['height']}")
+                        if a_st.get("sample_rate"):
+                            sr = str(a_st["sample_rate"])
+                            if sample_rates and sr not in sample_rates:
+                                sr_mismatch_scenes.append(idx)
+                            sample_rates.add(sr)
+
+                if ffmpeg_bin:
+                    f_first = tmp / f"s{idx}_first.png"
+                    f_last = tmp / f"s{idx}_last.png"
+                    subprocess.run([ffmpeg_bin, "-v", "error", "-y", "-i", str(p), "-vframes", "1", str(f_first)], check=False)
+                    subprocess.run([ffmpeg_bin, "-v", "error", "-y", "-sseof", "-0.2", "-i", str(p), "-vframes", "1", str(f_last)], check=False)
+
+                    dh1 = compute_dhash_from_file(f_first) if f_first.is_file() else None
+                    dh2 = compute_dhash_from_file(f_last) if f_last.is_file() else None
+                    if dh1 is not None:
+                        for prev_idx, prev_dh in first_frame_hashes:
+                            if hamming_distance(dh1, prev_dh) <= 4:
+                                dup_start_scenes.append(idx)
+                                break
+                        first_frame_hashes.append((idx, dh1))
+                    if dh1 is not None and dh2 is not None and hamming_distance(dh1, dh2) == 0:
+                        static_scenes.append(idx)
+
+                    sil = subprocess.run(
+                        [ffmpeg_bin, "-v", "info", "-i", str(p), "-af", "silencedetect=noise=-45dB:d=3.0", "-f", "null", "-"],
+                        capture_output=True, text=True, check=False,
+                    )
+                    if "silence_duration" in (sil.stderr or ""):
+                        silence_scenes.append(idx)
+
+        if dup_start_scenes:
+            critical_errors.append(f"Duplicate/identical start frames in scenes: {dup_start_scenes}")
+            for s_idx in dup_start_scenes:
+                recommendations.append(
+                    QcCorrectionRecommendation(
+                        scene_index=s_idx,
+                        target_agent="agent5",
+                        problem=f"Scene {s_idx} start frame matches an earlier clip",
+                        reason="Google Flow reused a previous Start frame thumbnail.",
+                        suggested_correction=f"Re-upload Scene {s_idx} image and verify Start thumbnail before Generate.",
+                        regeneration_recommended=True,
+                    )
+                )
+
+        if len(resolutions) > 1 or sr_mismatch_scenes:
+            warnings.append(f"Media format variance detected: resolutions={sorted(resolutions)}, sample_rates={sorted(sample_rates)}")
+
+        if static_scenes:
+            warnings.append(f"Static/unanimated clips detected (first==last frame) in scenes: {static_scenes}")
+
+        checklist.extend([
+            QcChecklistItem(
+                key="media_distinct_start_frames",
+                label="Distinct start frames across all clips",
+                passed=len(dup_start_scenes) == 0,
+                reason="" if not dup_start_scenes else f"Duplicate start frames in scenes: {dup_start_scenes}",
+                failed_scenes=dup_start_scenes,
+                target_agent="agent5" if dup_start_scenes else "",
+            ),
+            QcChecklistItem(
+                key="media_format_consistency",
+                label="Consistent video resolution and audio sample rate",
+                passed=(len(resolutions) <= 1 and len(sr_mismatch_scenes) == 0),
+                reason="" if (len(resolutions) <= 1 and not sr_mismatch_scenes) else f"Sample rate/resolution mismatch in scenes: {sr_mismatch_scenes}",
+                failed_scenes=sr_mismatch_scenes,
+                target_agent="agent5" if sr_mismatch_scenes else "",
+            ),
+            QcChecklistItem(
+                key="media_no_frozen_or_silent_clips",
+                label="No frozen static clips or long dead silence",
+                passed=(len(static_scenes) == 0 and len(silence_scenes) == 0),
+                reason="" if (not static_scenes and not silence_scenes) else f"Static={static_scenes}, Silence={silence_scenes}",
+                failed_scenes=sorted(set(static_scenes + silence_scenes)),
+                target_agent="agent5" if (static_scenes or silence_scenes) else "",
+            ),
+        ])
+
+        score = 100 - 25 * len(dup_start_scenes) - 10 * len(sr_mismatch_scenes) - 10 * len(static_scenes)
+        score = max(0, score)
+        qc_status = "FAIL" if (critical_errors or score < 70) else "PASS"
+        return FinalQcReport(
+            qc_status=qc_status,
+            overall_score=score,
+            category_scores=[
+                QcCategoryScore(category="Real Media Verification", score=score, max_score=100, notes=f"res={sorted(resolutions)}, sr={sorted(sample_rates)}")
+            ],
+            checklist=checklist,
+            critical_errors=critical_errors,
+            warnings=warnings,
+            correction_recommendations=recommendations,
+            timing_drift_seconds=0,
+            source="media_probe",
+        )

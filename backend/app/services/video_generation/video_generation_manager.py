@@ -24,6 +24,11 @@ from app.schemas import (
 from app.services.image_generation.browser_manager import BrowserConnectionError, BrowserManager
 from app.services.image_generation.image_generation_manager import atomic_write_json, sanitize_story_slug
 from app.services.image_generation.meta_ai_client import validate_image_bytes
+from app.services.video_generation.image_hash import (
+    compute_dhash_from_file,
+    compute_sha256,
+    hamming_distance,
+)
 from app.services.video_generation.google_flow_client import (
     FlowDownloadError,
     FlowPostSubmitUncertainError,
@@ -160,6 +165,7 @@ class BulkVideoGenerationManager:
         self._tasks: dict[str, asyncio.Task] = {}
         self._pause_flags: set[str] = set()
         self._cancel_flags: set[str] = set()
+        self._project_meta: dict[str, dict] = {}
 
     def _story_dir(self, story_slug: str) -> Path:
         return settings.media_root_path / "videos" / story_slug
@@ -167,17 +173,20 @@ class BulkVideoGenerationManager:
     def _save_manifest(self, job: BulkVideoJob, scenes: list[dict]) -> None:
         story_dir = self._story_dir(job.story_slug)
         manifest_path = story_dir / "manifest.json"
+        meta = self._project_meta.get(job.id, {})
+        hook_line = meta.get("hook_line") or (scenes[0].get("dialogue_hindi", "") if scenes else "")
+        seekh = meta.get("seekh") or (scenes[-1].get("dialogue_hindi", "") if scenes else "")
         payload = {
             "job_id": job.id,
             "project_id": job.project_id,
             "story_title": job.story_title,
             "story_slug": job.story_slug,
-            "language": "hindi",
+            "language": meta.get("language", "hindi"),
             "status": job.status,
             "total_scenes": job.total_scenes,
-            "target_duration_seconds": sum(int(s.get("duration_seconds", 7)) for s in scenes),
-            "hook_line": scenes[0].get("dialogue_hindi", "") if scenes else "",
-            "seekh": scenes[-1].get("dialogue_hindi", "") if scenes else "",
+            "target_duration_seconds": meta.get("target_duration_seconds") or sum(int(s.get("duration_seconds", 6)) for s in scenes),
+            "hook_line": hook_line,
+            "seekh": seekh,
             "updated_at": _utcnow_iso(),
             "scenes": [
                 {
@@ -415,6 +424,8 @@ class BulkVideoGenerationManager:
         scenes_by_id = {s.id: s for s in db_scenes}
         scenes_by_num = {s.order_index: s for s in db_scenes}
         seen_prompts: dict[str, int] = {}
+        seen_sha256: dict[str, int] = {}
+        seen_dhashes: list[tuple[int, int]] = []
 
         for t in tasks:
             s_num = int(t["scene_number"])
@@ -432,7 +443,25 @@ class BulkVideoGenerationManager:
                     status_code=400,
                     detail=f"Pre-flight verification failed at Scene {s_num}: missing image_path.",
                 )
-            self._validate_image_path(img_ref, s_num)
+            rel_img_path = self._validate_image_path(img_ref, s_num)
+            resolved_img_path = (settings.media_root_path / rel_img_path).resolve()
+            if resolved_img_path.is_file() and resolved_img_path.stat().st_size > 256:
+                sha = compute_sha256(resolved_img_path)
+                if sha in seen_sha256:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Pre-flight verification failed at Scene {s_num}: duplicate image file (identical SHA-256 to Scene {seen_sha256[sha]}).",
+                    )
+                seen_sha256[sha] = s_num
+                dh = compute_dhash_from_file(resolved_img_path)
+                if dh is not None:
+                    for prev_num, prev_dh in seen_dhashes:
+                        if hamming_distance(dh, prev_dh) <= 4:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Pre-flight verification failed at Scene {s_num}: near-duplicate image to Scene {prev_num} (dHash distance <= 4).",
+                            )
+                    seen_dhashes.append((s_num, dh))
 
             if project_id is not None and db_scenes:
                 db_sc = scenes_by_id.get(s_id) if s_id is not None else scenes_by_num.get(s_num)
@@ -483,6 +512,13 @@ class BulkVideoGenerationManager:
                 t["flow_project_url"] = payload.flow_project_url.strip()
 
         job_id = f"vid_{uuid.uuid4().hex[:12]}"
+        if project is not None:
+            self._project_meta[job_id] = {
+                "hook_line": project.hook_line or "",
+                "seekh": project.seekh or "",
+                "language": project.language or "hindi",
+                "target_duration_seconds": project.target_duration_seconds or 60,
+            }
         job = BulkVideoJob(
             id=job_id,
             project_id=payload.project_id,

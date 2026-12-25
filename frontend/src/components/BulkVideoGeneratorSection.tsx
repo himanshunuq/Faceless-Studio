@@ -63,7 +63,7 @@ export function BulkVideoGeneratorSection({
         project_id: project.id,
         story_title: project.title,
         flow_project_url:
-          "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126",
+          "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f",
         timeout_seconds: 180,
       });
       setJob(started);
@@ -135,14 +135,17 @@ export function BulkVideoGeneratorSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(!job || job.status === "completed" || job.status === "cancelled") && (
+          {(!job ||
+            job.status === "completed" ||
+            job.status === "cancelled" ||
+            (job.status === "failed" && job.uncertain_scenes === 0)) && (
             <button
               onClick={handleStart}
               disabled={starting || sceneCount === 0}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
-              {starting ? "Starting..." : "Generate Videos"}
+              {starting ? "Starting..." : job ? "Retry Generate Videos" : "Generate Videos"}
             </button>
           )}
           {job && job.status === "running" && (
@@ -167,9 +170,41 @@ export function BulkVideoGeneratorSection({
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {error.toLowerCase().includes("duplicate video_prompt") && (
+              <button
+                onClick={async () => {
+                  setStarting(true);
+                  setError("");
+                  try {
+                    await api.deduplicateScenePrompts(project.id);
+                    await handleStart();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Failed to fix duplicate prompts");
+                    setStarting(false);
+                  }
+                }}
+                disabled={starting}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Fix Duplicates &amp; Retry
+              </button>
+            )}
+            <button
+              onClick={handleStart}
+              disabled={starting}
+              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
