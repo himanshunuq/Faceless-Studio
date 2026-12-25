@@ -77,6 +77,16 @@ export const api = {
       body: JSON.stringify({ confirm: true }),
     }),
 
+  stopAllAgents: () =>
+    request<{
+      status: string;
+      stopped_image_jobs: number;
+      stopped_video_jobs: number;
+      stopped_orchestration_jobs: number;
+    }>("/api/projects/stop-all-agents", {
+      method: "POST",
+    }),
+
   listScenes: (projectId: number) =>
     request<Scene[]>(`/api/projects/${projectId}/scenes`),
 

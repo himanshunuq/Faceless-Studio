@@ -18,7 +18,8 @@ from app.models import (
     VideoRetryApprovalToken,
 )
 from app.schemas import DashboardStats, ProjectCreate, ProjectRead, ProjectStatus, ProjectUpdate
-from app.services.image_generation.image_generation_manager import sanitize_story_slug
+from app.services.image_generation.image_generation_manager import bulk_image_manager, sanitize_story_slug
+from app.services.video_generation.video_generation_manager import bulk_video_manager
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -166,3 +167,31 @@ def clear_all_studio_data(payload: ClearAllRequest, db: Session = Depends(get_db
     for folder in ("output", "videos", "generated"):
         _safe_rmtree_under_media(folder)
     return {"status": "cleared"}
+
+
+@router.post("/stop-all-agents", status_code=status.HTTP_200_OK)
+def stop_all_agents(db: Session = Depends(get_db)) -> dict[str, int | str]:
+    stopped_img = 0
+    for bj in db.scalars(select(BulkImageJob).where(BulkImageJob.status == "running")).all():
+        bulk_image_manager.cancel_job(bj.id, db)
+        stopped_img += 1
+
+    stopped_vid = 0
+    for vj in db.scalars(select(BulkVideoJob).where(BulkVideoJob.status == "running")).all():
+        bulk_video_manager.cancel_job(vj.id, db)
+        stopped_vid += 1
+
+    stopped_orch = 0
+    for oj in db.scalars(select(OrchestrationJob).where(OrchestrationJob.status == "running")).all():
+        oj.status = "cancelled"
+        oj.error_message = "Stopped by user from Dashboard."
+        stopped_orch += 1
+    if stopped_orch:
+        db.commit()
+
+    return {
+        "status": "stopped",
+        "stopped_image_jobs": stopped_img,
+        "stopped_video_jobs": stopped_vid,
+        "stopped_orchestration_jobs": stopped_orch,
+    }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
   BulkImageJob,
@@ -321,6 +321,19 @@ export function DashboardOverview({
     }
   }
 
+  async function handleStopAllAgents() {
+    try {
+      const res = await api.stopAllAgents();
+      await loadAgentStatus();
+      await onRefresh();
+      setAutoMessage(
+        `Stopped running agents (orchestration: ${res.stopped_orchestration_jobs}, images: ${res.stopped_image_jobs}, videos: ${res.stopped_video_jobs}).`
+      );
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to stop agents");
+    }
+  }
+
   async function handleClearAll() {
     if (!window.confirm("Fully clear ALL projects, scenes, images, and videos? This cannot be undone.")) return;
     try {
@@ -362,6 +375,13 @@ export function DashboardOverview({
           >
             <Plus className="h-4 w-4" />
             New Video Project
+          </button>
+          <button
+            onClick={handleStopAllAgents}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+            Stop All Agents
           </button>
           <button
             onClick={handleClearAll}
