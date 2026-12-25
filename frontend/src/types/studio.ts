@@ -133,7 +133,11 @@ export interface ExportJob {
   bgm_volume: string;
   output_file_path: string;
   subtitle_file_path: string;
+  openshot_project_path?: string;
   ffmpeg_command: string;
+  verified_duration_seconds?: number;
+  verified_resolution?: string;
+  has_audio_stream?: boolean;
   error_message: string;
   created_at: string;
 }
