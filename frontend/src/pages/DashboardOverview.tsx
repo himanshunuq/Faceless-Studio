@@ -44,7 +44,9 @@ export function DashboardOverview({
   const [videoJob, setVideoJob] = useState<BulkVideoJob | null>(null);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoTopic, setAutoTopic] = useState("TunTunToli: ईमानदार चिड़िया और जादुई सुनहरा फल");
-  const [autoFlowUrl, setAutoFlowUrl] = useState("");
+  const [autoFlowUrl, setAutoFlowUrl] = useState(
+    "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470"
+  );
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
   const [autoMessage, setAutoMessage] = useState("");

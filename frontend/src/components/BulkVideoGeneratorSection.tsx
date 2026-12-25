@@ -62,6 +62,8 @@ export function BulkVideoGeneratorSection({
       const started = await api.startBulkVideoGeneration({
         project_id: project.id,
         story_title: project.title,
+        flow_project_url:
+          "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470",
         timeout_seconds: 180,
       });
       setJob(started);

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 
-FLOW_URL = "https://labs.google/fx/tools/flow"
+FLOW_URL = "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470"
 FLOW_ALLOWED_EDITOR_PATH_PREFIXES = ("/fx/tools/flow", "/project/")
 FLOW_NON_EDITOR_PATH_PREFIXES = ("/about", "/pricing", "/faq", "/terms", "/privacy")
 
