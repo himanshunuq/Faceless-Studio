@@ -339,6 +339,7 @@ class BulkVideoGenerationManager:
                         "image_path": resolved_img,
                         "duration_seconds": sc.duration_seconds,
                         "status": "pending",
+                        "pre_submit_verified": False,
                         "submission_confirmed": False,
                         "attempts": 0,
                         "generated_video_url": "",
@@ -372,6 +373,7 @@ class BulkVideoGenerationManager:
                     "image_path": resolved_img,
                     "duration_seconds": sc.duration_seconds or 5,
                     "status": "pending",
+                    "pre_submit_verified": False,
                     "submission_confirmed": False,
                     "attempts": 0,
                     "generated_video_url": "",
@@ -387,6 +389,68 @@ class BulkVideoGenerationManager:
             )
         return tasks
 
+    def verify_scene_batch_before_submit(
+        self,
+        db: Session,
+        project_id: int | None,
+        db_scenes: list[Scene],
+        tasks: list[dict],
+    ) -> None:
+        """
+        Pre-Generation Verification Gate (between Agent 4 and Agent 5):
+        Verifies scene-by-scene that every task's scene_number, scene_id, video_prompt,
+        and resolved image_path match the authoritative storyboard/script before any
+        browser upload or Google Flow Generate click occurs.
+        """
+        scenes_by_id = {s.id: s for s in db_scenes}
+        scenes_by_num = {s.order_index: s for s in db_scenes}
+        seen_prompts: dict[str, int] = {}
+
+        for t in tasks:
+            s_num = int(t["scene_number"])
+            s_id = t.get("scene_id")
+            v_prompt = (t.get("video_prompt") or "").strip()
+            img_ref = (t.get("image_path") or "").strip()
+
+            if not v_prompt or len(v_prompt) < 3:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Pre-flight verification failed at Scene {s_num}: empty video_prompt.",
+                )
+            if not img_ref:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Pre-flight verification failed at Scene {s_num}: missing image_path.",
+                )
+            self._validate_image_path(img_ref, s_num)
+
+            if project_id is not None and db_scenes:
+                db_sc = scenes_by_id.get(s_id) if s_id is not None else scenes_by_num.get(s_num)
+                if db_sc is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Pre-flight verification failed: Scene {s_num} (id={s_id}) not found in project {project_id}.",
+                    )
+                if db_sc.order_index != s_num:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Pre-flight verification failed: Scene id={s_id} order_index={db_sc.order_index} != scene_number={s_num}.",
+                    )
+                expected_prompt = (db_sc.video_prompt or db_sc.visual_description or db_sc.title).strip()
+                if v_prompt != expected_prompt:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Pre-flight verification failed at Scene {s_num}: video_prompt does not match Scene's Agent 5 prompt.",
+                    )
+
+            if v_prompt in seen_prompts:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Pre-flight verification failed at Scene {s_num}: duplicate video_prompt already used by Scene {seen_prompts[v_prompt]}.",
+                )
+            seen_prompts[v_prompt] = s_num
+            t["pre_submit_verified"] = True
+
     def start_job(self, payload: BulkVideoStartRequest, db: Session, session_factory: sessionmaker) -> BulkVideoJobRead:
         project: Project | None = None
         db_scenes: list[Scene] = []
@@ -401,11 +465,12 @@ class BulkVideoGenerationManager:
         story_title = (payload.story_title or (project.title if project else "") or "Untitled Story").strip()
         story_slug = sanitize_story_slug(story_title, payload.project_id)
         tasks = self._build_scene_tasks(db, payload.project_id, db_scenes, payload.scenes)
+        if not tasks:
+            raise HTTPException(status_code=400, detail="No storyboard scenes available for video generation")
+        self.verify_scene_batch_before_submit(db, payload.project_id, db_scenes, tasks)
         if payload.flow_project_url.strip():
             for t in tasks:
                 t["flow_project_url"] = payload.flow_project_url.strip()
-        if not tasks:
-            raise HTTPException(status_code=400, detail="No storyboard scenes available for video generation")
 
         job_id = f"vid_{uuid.uuid4().hex[:12]}"
         job = BulkVideoJob(
@@ -485,6 +550,8 @@ class BulkVideoGenerationManager:
                         break
 
                     sc = scenes[next_idx]
+                    if not sc.get("pre_submit_verified", True):
+                        raise FlowPreSubmitError(f"Scene {sc['scene_number']} failed pre-submit verification gate.")
                     # HARD CREDIT-SAFETY GUARD: Never auto-generate if submission was already confirmed.
                     if sc.get("submission_confirmed"):
                         sc["status"] = "recovery_required"
@@ -512,6 +579,14 @@ class BulkVideoGenerationManager:
                         for s in scenes
                         if (s.get("generated_video_url") or "").strip()
                     }
+                    if job.project_id is not None:
+                        for prev_job in db.scalars(
+                            select(BulkVideoJob).where(BulkVideoJob.project_id == job.project_id)
+                        ).all():
+                            for ps in json.loads(prev_job.scenes_state_json or "[]"):
+                                u = (ps.get("generated_video_url") or "").strip()
+                                if u:
+                                    known_video_urls.add(u)
 
                 async def _on_stage(stage: str, flow_url: str, gen_url: str, url_type: str) -> None:
                     with session_factory() as db:

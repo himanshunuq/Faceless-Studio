@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 
-FLOW_URL = "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470"
+FLOW_URL = "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126"
 FLOW_ALLOWED_EDITOR_PATH_PREFIXES = ("/fx/tools/flow", "/project/")
 FLOW_NON_EDITOR_PATH_PREFIXES = ("/about", "/pricing", "/faq", "/terms", "/privacy")
 
@@ -171,6 +171,35 @@ class GoogleFlowClient:
                 continue
         return None
 
+    async def _collect_tile_img_urls(self, page) -> list[str]:
+        return await page.evaluate(
+            """() => [...document.querySelectorAll("img[src*='flow.google.com/asb']")]
+                .map(el => el.src)
+                .filter(Boolean)"""
+        )
+
+    async def _snapshot_existing_videos(self, page, exclude_urls: set[str] | None = None) -> tuple[set[str], set[str]]:
+        """
+        Snapshot all existing tile images and mounted <video> URLs BEFORE clicking Generate
+        (including hovering top existing tiles) so yesterday's videos can never be mistaken
+        for a newly generated video.
+        """
+        existing_tile_imgs = set(await self._collect_tile_img_urls(page))
+        existing_urls = set(await self._collect_video_urls(page))
+        if exclude_urls:
+            existing_urls |= set(exclude_urls)
+
+        try:
+            tiles = page.locator("img[src*='flow.google.com/asb']")
+            cnt = await tiles.count()
+            for i in range(min(cnt, 4)):
+                if await tiles.nth(i).is_visible():
+                    await tiles.nth(i).hover()
+                    await asyncio.sleep(0.6)
+                    existing_urls.update(await self._collect_video_urls(page))
+        except Exception:
+            pass
+        return existing_urls, existing_tile_imgs
     async def _collect_video_urls(self, page) -> list[str]:
         return await page.evaluate(
             """() => {
@@ -337,9 +366,7 @@ class GoogleFlowClient:
             await prompt_box.click()
             await prompt_box.fill(prompt)
 
-            existing_urls = set(await self._collect_video_urls(page))
-            if exclude_urls:
-                existing_urls |= set(exclude_urls)
+            existing_urls, existing_tile_imgs = await self._snapshot_existing_videos(page, exclude_urls=exclude_urls)
             gen_btn = await self._find_first_visible(page, GENERATE_BUTTON_SELECTORS, timeout_ms=5000)
             if gen_btn is None:
                 raise FlowPreSubmitError("Google Flow Generate button not found.")
@@ -365,12 +392,15 @@ class GoogleFlowClient:
             # avoiding false positives from lazy-hydrated gallery videos.
             await asyncio.sleep(10.0)
             while asyncio.get_event_loop().time() < deadline:
-                # Hover newest tile if needed so Flow mounts the <video> element
+                # Only hover NEW tile images that were NOT present before clicking Generate
                 try:
-                    top_tile = page.locator("img[src*='flow.google.com/asb']").first
-                    if await top_tile.count() > 0 and await top_tile.is_visible():
-                        await top_tile.hover()
-                        await asyncio.sleep(1.0)
+                    current_tile_imgs = await self._collect_tile_img_urls(page)
+                    new_tile_imgs = [u for u in current_tile_imgs if u not in existing_tile_imgs]
+                    if new_tile_imgs:
+                        new_tile = page.locator(f"img[src='{new_tile_imgs[0]}']").first
+                        if await new_tile.count() > 0 and await new_tile.is_visible():
+                            await new_tile.hover()
+                            await asyncio.sleep(1.0)
                 except Exception:
                     pass
                 current_urls = await self._collect_video_urls(page)

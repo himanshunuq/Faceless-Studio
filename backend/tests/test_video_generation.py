@@ -936,3 +936,59 @@ def test_orchestrator_auto_start_images_handoff(tmp_path: Path):
             called_req = mock_start_img.call_args[0][0]
             assert called_req.project_id == job.project_id
             assert called_req.max_retries == 2
+
+
+def test_pre_submit_verification_gate_rejects_mismatched_and_duplicate_prompts(tmp_path: Path):
+    """Verify Pre-Generation Verification Gate rejects wrong/mismatched/duplicate prompts before any browser launch."""
+    client, SessionLocal = _make_test_client(tmp_path)
+    try:
+        (tmp_path / "s1.png").write_bytes(VALID_PNG_BYTES)
+        (tmp_path / "s2.png").write_bytes(VALID_PNG_BYTES)
+
+        with SessionLocal() as db:
+            proj = Project(title="Gate Test", topic="Test")
+            db.add(proj)
+            db.commit()
+            db.refresh(proj)
+            sc1 = Scene(project_id=proj.id, order_index=1, title="S1", video_prompt="Monkey climbs tree")
+            sc2 = Scene(project_id=proj.id, order_index=2, title="S2", video_prompt="Monkey spots jar")
+            db.add_all([sc1, sc2])
+            db.commit()
+            db.refresh(sc1)
+            db.refresh(sc2)
+            p_id, s1_id, s2_id = proj.id, sc1.id, sc2.id
+
+        with patch("app.services.video_generation.video_generation_manager.settings.media_root", str(tmp_path)):
+            # 1. Mismatched video_prompt against DB Scene -> 400 before browser launch
+            bad_prompt = client.post(
+                "/api/videos/bulk/start",
+                json={
+                    "project_id": p_id,
+                    "scenes": [
+                        {
+                            "scene_id": s1_id,
+                            "order_index": 1,
+                            "title": "S1",
+                            "video_prompt": "OLD BLUE BIRD PROMPT",
+                            "image_path": "/media/s1.png",
+                        }
+                    ],
+                },
+            )
+            assert bad_prompt.status_code == 400
+            assert "does not match" in bad_prompt.json()["detail"].lower()
+
+            # 2. Duplicate video_prompt across two scenes -> 400
+            dup_prompt = client.post(
+                "/api/videos/bulk/start",
+                json={
+                    "scenes": [
+                        {"order_index": 1, "title": "S1", "video_prompt": "Same prompt", "image_path": "/media/s1.png"},
+                        {"order_index": 2, "title": "S2", "video_prompt": "Same prompt", "image_path": "/media/s2.png"},
+                    ]
+                },
+            )
+            assert dup_prompt.status_code == 400
+            assert "duplicate video_prompt" in dup_prompt.json()["detail"].lower()
+    finally:
+        app.dependency_overrides.clear()

@@ -46,7 +46,7 @@ export function DashboardOverview({
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
-    "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470"
+    "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126"
   );
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
@@ -341,7 +341,7 @@ export function DashboardOverview({
       const started = await api.startBulkVideoGeneration({
         project_id: activeProject.id,
         story_title: activeProject.title,
-        flow_project_url: autoFlowUrl.trim() || "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470",
+        flow_project_url: autoFlowUrl.trim() || "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126",
         timeout_seconds: 180,
       });
       setVideoJob(started);

@@ -385,6 +385,7 @@ class BulkVideoSceneStatusRead(BaseModel):
     image_path: str = ""
     duration_seconds: int = 5
     status: str  # pending | submitting | generating | generated | downloading | completed | recovery_required | failed_pre_submit
+    pre_submit_verified: bool = False
     submission_confirmed: bool = False
     attempts: int = 0
     generated_video_url: str = ""

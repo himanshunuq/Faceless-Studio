@@ -63,7 +63,7 @@ export function BulkVideoGeneratorSection({
         project_id: project.id,
         story_title: project.title,
         flow_project_url:
-          "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470",
+          "https://flow.google.com/project/bccf45c9-a666-44a1-b17c-49d64bccf126",
         timeout_seconds: 180,
       });
       setJob(started);
