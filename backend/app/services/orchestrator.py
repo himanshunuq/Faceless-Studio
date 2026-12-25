@@ -86,7 +86,7 @@ async def _run_with_transient_retry(
         except (httpx.HTTPError, TimeoutError, ConnectionError) as exc:
             if attempts > max_retries:
                 raise RuntimeError(f"Transient provider failure after {attempts} attempts: {exc}") from exc
-            await asyncio.sleep(0.2 * attempts)
+            await asyncio.sleep(0.5 * attempts)
 
 
 class MasterOrchestrator:
@@ -140,7 +140,9 @@ class MasterOrchestrator:
         db.commit()
         db.refresh(job)
 
-        return await self._execute_from_current_state(job, project, db, payload.custom_instructions)
+        return await self._execute_from_current_state(
+            job, project, db, payload.custom_instructions, auto_start_images=payload.auto_start_images
+        )
 
     async def resume_job(self, job_id: int, db: Session) -> OrchestrationJobRead:
         job = db.get(OrchestrationJob, job_id)
@@ -164,6 +166,7 @@ class MasterOrchestrator:
         project: Project,
         db: Session,
         custom_instructions: str,
+        auto_start_images: bool = False,
     ) -> OrchestrationJobRead:
         statuses = json.loads(job.stage_statuses_json or "{}")
         for s in PIPELINE_STAGES:
@@ -336,6 +339,24 @@ class MasterOrchestrator:
                     project.status = "in_progress"  # Never mark complete when QC fails
 
                 _save_progress()
+
+                if job.status == "completed" and auto_start_images:
+                    from sqlalchemy.orm import sessionmaker
+                    from app.schemas import BulkImageStartRequest
+                    from app.services.image_generation.image_generation_manager import bulk_image_manager
+
+                    sf = sessionmaker(bind=db.get_bind(), autocommit=False, autoflush=False)
+                    bulk_image_manager.start_job(
+                        BulkImageStartRequest(
+                            project_id=project.id,
+                            story_title=project.title,
+                            max_retries=2,
+                            retry_delay_seconds=3,
+                            timeout_seconds=60,
+                        ),
+                        db,
+                        sf,
+                    )
 
         except Exception as exc:
             failing_stage = job.current_stage if job.current_stage in statuses else "research"

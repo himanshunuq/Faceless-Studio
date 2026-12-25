@@ -261,30 +261,20 @@ export function DashboardOverview({
     const finalTopic = (approvedTopic || currentIdea?.title || autoTopic).trim();
     if (!finalTopic) return;
     setAutoStarting(true);
-    setAutoMessage("Running Agents 2–6 (Script, Scenes, Prompts, QC)...");
+    setAutoMessage("Running Agents 2–6 (Script, Scenes, Prompts, QC) and auto-starting Agent 4...");
     try {
       const orch = await api.runOrchestration({
         topic: finalTopic,
         language: "hi",
         platform_target: "youtube_shorts",
         target_duration_seconds: 45,
+        auto_start_images: autoRunImages,
       });
       onSelectProject(orch.project_id);
       await onRefresh();
       setOrchJob(orch);
 
-      if (autoRunImages) {
-        setAutoMessage("Starting Agent 4 (Meta AI Bulk Image Generation)...");
-        const imgJob = await api.startBulkImageGeneration({
-          project_id: orch.project_id,
-          story_title: finalTopic,
-          max_retries: 1,
-          timeout_seconds: 60,
-        });
-        setImageJob(imgJob);
-      }
-
-      setAutoMessage("Approved & started! Watch live Agents 1–7 progress below.");
+      setAutoMessage("Approved & started! Agents 1–7 are running automatically.");
       setShowAutoPanel(false);
       setTopicQueue([]);
       setTopicIndex(0);
@@ -318,6 +308,47 @@ export function DashboardOverview({
       setAutoMessage(`Deleted project "${proj.title}".`);
     } catch (err) {
       setAutoMessage(err instanceof Error ? err.message : "Failed to delete project");
+    }
+  }
+
+  async function handleStartOrRetryAgent4() {
+    if (!activeProject) return;
+    try {
+      if (imageJob && ["failed", "paused", "cancelled"].includes(imageJob.status)) {
+        const updated = await api.retryFailedBulkImages(imageJob.job_id);
+        setImageJob(updated);
+        setAutoMessage("Retrying failed Meta AI images (Agent 4)...");
+      } else {
+        const started = await api.startBulkImageGeneration({
+          project_id: activeProject.id,
+          story_title: activeProject.title,
+          max_retries: 2,
+          retry_delay_seconds: 3,
+          timeout_seconds: 60,
+        });
+        setImageJob(started);
+        setAutoMessage("Started Meta AI image generation (Agent 4)...");
+      }
+      await loadAgentStatus();
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to start/retry Agent 4");
+    }
+  }
+
+  async function handleStartAgent5() {
+    if (!activeProject) return;
+    try {
+      const started = await api.startBulkVideoGeneration({
+        project_id: activeProject.id,
+        story_title: activeProject.title,
+        flow_project_url: autoFlowUrl.trim() || "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470",
+        timeout_seconds: 180,
+      });
+      setVideoJob(started);
+      setAutoMessage("Started Google Flow video generation (Agent 5)...");
+      await loadAgentStatus();
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to start Agent 5");
     }
   }
 
@@ -587,25 +618,47 @@ export function DashboardOverview({
                     </div>
                   </div>
 
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                      isDone
-                        ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                  <div className="flex shrink-0 items-center gap-2">
+                    {agent.number === 4 &&
+                      orchJob?.status === "completed" &&
+                      (!imageJob || ["failed", "paused", "cancelled"].includes(imageJob.status)) && (
+                        <button
+                          onClick={handleStartOrRetryAgent4}
+                          className="rounded-lg bg-[#6B8E23] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#5A781D]"
+                        >
+                          {imageJob ? "Retry Images" : "Start Images"}
+                        </button>
+                      )}
+                    {agent.number === 5 &&
+                      agent4Status === "completed" &&
+                      !videoJob && (
+                        <button
+                          onClick={handleStartAgent5}
+                          className="rounded-lg bg-[#EAB308] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#CA8A04]"
+                        >
+                          Start Videos
+                        </button>
+                      )}
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                        isDone
+                          ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                          : isError
+                          ? "bg-rose-200 text-rose-800"
+                          : isWorking
+                          ? "bg-[#FDE047] text-[#5C4800]"
+                          : "bg-[#F3F6EC] text-[#66734B]"
+                      }`}
+                    >
+                      {isDone
+                        ? "Completed"
                         : isError
-                        ? "bg-rose-200 text-rose-800"
+                        ? "Action Needed"
                         : isWorking
-                        ? "bg-[#FDE047] text-[#5C4800]"
-                        : "bg-[#F3F6EC] text-[#66734B]"
-                    }`}
-                  >
-                    {isDone
-                      ? "Completed"
-                      : isError
-                      ? "Action Needed"
-                      : isWorking
-                      ? "Pending / Next"
-                      : "Pending"}
-                  </span>
+                        ? "Pending / Next"
+                        : "Pending"}
+                    </span>
+                  </div>
                 </div>
               );
             })}

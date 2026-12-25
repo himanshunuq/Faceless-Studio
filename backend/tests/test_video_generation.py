@@ -14,6 +14,8 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base, get_db
 from app.main import app
 from app.models import Asset, BulkImageJob, BulkVideoJob, Project, Scene, VideoRetryApprovalToken
+from app.schemas import OrchestrateRequest
+from app.services.orchestrator import master_orchestrator
 from app.services.video_generation.google_flow_client import (
     FlowDownloadError,
     FlowGenerationResult,
@@ -789,3 +791,148 @@ def test_google_flow_rejects_about_and_non_editor_urls_and_no_create_cta_selecto
         except FlowPreSubmitError:
             # Verify no Generate click occurred on unverified page
             mock_locator.click.assert_not_called()
+
+
+def test_agents_1_to_5_prompt_and_scene_image_alignment_end_to_end(tmp_path: Path):
+    """
+    Verify Agents 1-5 pipeline + Meta AI image mapping + Google Flow video_prompt delivery:
+    - Each Scene i gets its own Agent 4 image_prompt and Agent 5 video_prompt.
+    - Agent 5 video_prompt references Agent 4 frame continuity.
+    - GoogleFlowClient receives Scene i's exact DB video_prompt paired with Scene i's exact image_path.
+    (All browser/live calls mocked; 0 credits consumed.)
+    """
+    client, SessionLocal = _make_test_client(tmp_path)
+    try:
+        with SessionLocal() as db:
+            orch_job = asyncio.run(
+                master_orchestrator.start_pipeline(
+                    OrchestrateRequest(
+                        topic="TunTunToli: ईमानदार चिड़िया और सुनहरा फल",
+                        title="Alignment Verification Story",
+                        language="hi",
+                        platform_target="youtube_shorts",
+                        target_duration_seconds=45,
+                    ),
+                    db,
+                )
+            )
+            assert orch_job.status == "completed"
+            for stage_key in ("research", "script", "storyboard", "image_prompts", "animation_prompts"):
+                assert orch_job.stage_statuses[stage_key].status == "completed"
+
+            project_id = orch_job.project_id
+            db_scenes = sorted(
+                db.query(Scene).filter(Scene.project_id == project_id).all(),
+                key=lambda s: s.order_index,
+            )
+            assert len(db_scenes) >= 6
+
+            # Create distinct PNG images for each scene and register in BulkImageJob
+            slug = "alignment_verification_story"
+            bulk_entries = []
+            for sc in db_scenes:
+                assert sc.image_prompt.strip()
+                assert sc.video_prompt.strip()
+                assert "preserve agent 4 frame" in sc.video_prompt.lower()
+
+                sc_dir = tmp_path / "output" / slug / f"scene_{sc.order_index:02d}"
+                sc_dir.mkdir(parents=True, exist_ok=True)
+                img_file = sc_dir / "image_001.png"
+                img_file.write_bytes(VALID_PNG_BYTES + f"SCENE_{sc.order_index}".encode("utf-8"))
+                bulk_entries.append(
+                    {
+                        "scene_id": sc.id,
+                        "scene_number": sc.order_index,
+                        "status": "completed",
+                        "image_url": f"/media/output/{slug}/scene_{sc.order_index:02d}/image_001.png",
+                    }
+                )
+
+            db.add(
+                BulkImageJob(
+                    id="align_img_job",
+                    project_id=project_id,
+                    story_title="Alignment Verification Story",
+                    story_slug=slug,
+                    status="completed",
+                    total_scenes=len(db_scenes),
+                    scenes_state_json=json.dumps(bulk_entries),
+                )
+            )
+            db.commit()
+
+            expected_pairs = [
+                (
+                    sc.video_prompt.strip(),
+                    str((tmp_path / "output" / slug / f"scene_{sc.order_index:02d}" / "image_001.png").resolve()),
+                )
+                for sc in db_scenes
+            ]
+
+        mock_session = MagicMock()
+        mock_session.page = MagicMock()
+        captured_calls: list[tuple[str, str]] = []
+
+        async def _capture_generate(
+            page,
+            prompt: str,
+            image_path: str = "",
+            timeout_seconds: int = 180,
+            on_stage=None,
+            project_url: str = "",
+            exclude_urls=None,
+        ):
+            captured_calls.append((prompt, image_path))
+            return FlowGenerationResult(
+                video_bytes=VALID_MP4_BYTES,
+                video_format="mp4",
+                generated_video_url=f"https://flow.google.com/asb/vid_{len(captured_calls)}",
+                video_url_type="https",
+                flow_project_url="https://flow.google.com/project/mock",
+            )
+
+        with (
+            patch("app.services.video_generation.video_generation_manager.settings.media_root", str(tmp_path)),
+            patch("app.services.image_generation.image_generation_manager.settings.media_root", str(tmp_path)),
+            patch("app.services.video_generation.video_generation_manager.BrowserManager.connect", new=AsyncMock(return_value=mock_session)),
+            patch("app.services.video_generation.video_generation_manager.BrowserManager.close", new=AsyncMock()),
+            patch("app.services.video_generation.video_generation_manager.GoogleFlowClient.generate_scene_video", side_effect=_capture_generate),
+        ):
+            resp = client.post("/api/videos/bulk/start", json={"project_id": project_id})
+            assert resp.status_code == 201
+            job_id = resp.json()["job_id"]
+            final_job = client.get(f"/api/videos/bulk/{job_id}").json()
+            assert final_job["status"] == "completed"
+            assert final_job["completed_scenes"] == len(expected_pairs)
+
+        # Strict 1-to-1 verification: every scene's video_prompt + image_path matches DB order
+        assert captured_calls == expected_pairs
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_orchestrator_auto_start_images_handoff(tmp_path: Path):
+    """Verify MasterOrchestrator automatically triggers Agent 4 (bulk_image_manager.start_job) when auto_start_images=True."""
+    _, SessionLocal = _make_test_client(tmp_path)
+    with SessionLocal() as db:
+        with patch(
+            "app.services.image_generation.image_generation_manager.bulk_image_manager.start_job"
+        ) as mock_start_img:
+            job = asyncio.run(
+                master_orchestrator.start_pipeline(
+                    OrchestrateRequest(
+                        topic="How Chocolate are Prepared",
+                        title="Chocolate Science",
+                        language="hi",
+                        platform_target="youtube_shorts",
+                        target_duration_seconds=40,
+                        auto_start_images=True,
+                    ),
+                    db,
+                )
+            )
+            assert job.status == "completed"
+            assert mock_start_img.call_count == 1
+            called_req = mock_start_img.call_args[0][0]
+            assert called_req.project_id == job.project_id
+            assert called_req.max_retries == 2

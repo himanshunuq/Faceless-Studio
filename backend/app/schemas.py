@@ -263,6 +263,7 @@ class OrchestrateRequest(BaseModel):
     target_duration_seconds: int = Field(default=38, ge=15, le=90)
     project_id: int | None = None
     custom_instructions: str = ""
+    auto_start_images: bool = False
 
 
 class StageStatusInfo(BaseModel):

@@ -214,6 +214,7 @@ export const api = {
     platform_target: string;
     target_duration_seconds: number;
     custom_instructions?: string;
+    auto_start_images?: boolean;
   }) =>
     request<OrchestrationJob>("/api/orchestrate", {
       method: "POST",
