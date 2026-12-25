@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import uuid
 from fastapi import HTTPException
@@ -191,8 +192,12 @@ class ImageGenerationManager:
             "project_id": job.project_id,
             "story_title": job.story_title,
             "story_slug": job.story_slug,
-            "status": job.status,
+            "language": "hindi",
             "total_scenes": job.total_scenes,
+            "target_duration_seconds": sum(int(s.get("duration_seconds", 7)) for s in scenes),
+            "hook_line": scenes[0].get("dialogue_hindi", "") if scenes else "",
+            "seekh": scenes[-1].get("dialogue_hindi", "") if scenes else "",
+            "status": job.status,
             "completed_scenes": sum(1 for s in scenes if s["status"] == "completed"),
             "failed_scenes": sum(1 for s in scenes if s["status"] == "failed"),
             "updated_at": _utcnow_iso(),
@@ -201,8 +206,13 @@ class ImageGenerationManager:
                     "scene_number": s["scene_number"],
                     "scene_id": s.get("scene_id"),
                     "story_phase": s["story_phase"],
+                    "dialogue_hindi": s.get("dialogue_hindi", ""),
+                    "speaker": s.get("speaker", "narrator"),
                     "status": s["status"],
+                    "image_path": s.get("image_url", ""),
                     "image_url": s.get("image_url", ""),
+                    "audio_path": s.get("audio_path", ""),
+                    "qc": s.get("qc", "pending"),
                     "metadata_url": s.get("metadata_url", ""),
                     "width": s.get("width", 0),
                     "height": s.get("height", 0),
@@ -334,9 +344,11 @@ class ImageGenerationManager:
                     continue
 
                 scene_num = int(scene["scene_number"])
+                story_dir = settings.media_root_path / "output" / story_slug
                 scene_dir_name = f"scene_{scene_num:02d}"
-                scene_dir = settings.media_root_path / "output" / story_slug / scene_dir_name
+                scene_dir = story_dir / scene_dir_name
                 url_prefix = f"/media/output/{story_slug}/{scene_dir_name}"
+                file_prefix = f"scene_{scene_num:02d}"
                 prompt_text = _format_meta_ai_prompt(scene["image_prompt"])
 
                 scene["status"] = "running"
@@ -376,6 +388,13 @@ class ImageGenerationManager:
                     )
 
                     if report.status == "completed":
+                        if report.image_path.startswith("/media/"):
+                            src_disk = (settings.media_root_path / report.image_path.removeprefix("/media/")).resolve()
+                            if src_disk.is_file():
+                                ext = report.image_format or src_disk.suffix.lstrip(".")
+                                flat_target = story_dir / f"{file_prefix}.{ext}"
+                                if not flat_target.exists():
+                                    shutil.copy2(src_disk, flat_target)
                         scene["status"] = "completed"
                         scene["image_url"] = report.image_path
                         scene["metadata_url"] = report.metadata_path
@@ -417,7 +436,7 @@ class ImageGenerationManager:
                     scene["updated_at"] = _utcnow_iso()
                     # Save failed scene metadata atomically
                     atomic_write_json(
-                        scene_dir / "metadata.json",
+                        story_dir / f"{file_prefix}_failed.json",
                         [
                             {
                                 "scene_id": scene.get("scene_id"),

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Plus, Save, Sparkles, Upload, UserCheck } from "lucide-react";
 import { api } from "../api/client";
 import { BulkImageGeneratorSection } from "../components/BulkImageGeneratorSection";
+import { BulkVideoGeneratorSection } from "../components/BulkVideoGeneratorSection";
 import type { CharacterProfile, FinalQcReport, Project, Scene } from "../types/studio";
 
 interface StoryboardStudioProps {
@@ -20,7 +21,7 @@ export function StoryboardStudio({
   const [visualStyle, setVisualStyle] = useState(
     "Pixar-inspired 3D scientific animation, vertical 9:16"
   );
-  const [sceneCount, setSceneCount] = useState(6);
+  const [sceneCount, setSceneCount] = useState(8);
   const [generating, setGenerating] = useState(false);
   const [newCharOpen, setNewCharOpen] = useState(false);
   const [charName, setCharName] = useState("");
@@ -160,6 +161,8 @@ export function StoryboardStudio({
 
       <BulkImageGeneratorSection project={project} sceneCount={scenes.length} />
 
+      <BulkVideoGeneratorSection project={project} sceneCount={scenes.length} />
+
       {(() => {
         if (!project.qc_report_json) return null;
         try {
@@ -201,6 +204,38 @@ export function StoryboardStudio({
                   </div>
                 ))}
               </div>
+
+              {qc.checklist && qc.checklist.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                  <div className="font-semibold text-slate-200">
+                    10-Point Production QC Checklist
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {qc.checklist.map((item) => (
+                      <div
+                        key={item.key}
+                        className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${
+                          item.passed
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                            : "border-red-500/30 bg-red-500/10 text-red-200"
+                        }`}
+                      >
+                        <div>
+                          <div className="font-medium">
+                            {item.passed ? "PASS" : "FAIL"} — {item.label}
+                          </div>
+                          {!item.passed && item.reason && (
+                            <div className="mt-0.5 text-[11px] opacity-90">
+                              {item.reason}
+                              {item.target_agent ? ` (Route: ${item.target_agent})` : ""}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {qc.critical_errors.length > 0 && (
                 <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
@@ -395,9 +430,17 @@ export function StoryboardStudio({
                 )}
               </div>
 
-              {(scene.narration_text || scene.visual_description) && (
+              {(scene.dialogue_hindi || scene.narration_text || scene.visual_description) && (
                 <div className="space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-xs">
-                  {scene.narration_text && (
+                  {scene.dialogue_hindi && (
+                    <p className="text-emerald-200">
+                      <span className="font-semibold text-emerald-400">
+                        Hindi Line ({scene.speaker || "narrator"}):{" "}
+                      </span>
+                      {scene.dialogue_hindi}
+                    </p>
+                  )}
+                  {scene.narration_text && scene.narration_text !== scene.dialogue_hindi && (
                     <p className="text-slate-200">
                       <span className="font-semibold text-slate-400">Narration: </span>
                       {scene.narration_text}

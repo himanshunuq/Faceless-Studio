@@ -64,24 +64,24 @@ export function Layout({
   children,
 }: LayoutProps) {
   return (
-    <div className="flex min-h-screen bg-slate-950 text-slate-100">
-      <aside className="hidden w-64 flex-shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/60 md:flex">
-        <div className="flex items-center gap-2.5 border-b border-slate-800/80 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-600/30">
+    <div className="flex min-h-screen bg-[#FAFBF7] text-[#2C351B]">
+      <aside className="hidden w-64 flex-shrink-0 flex-col border-r border-[#DCE5C8] bg-[#F3F6EC] md:flex">
+        <div className="flex items-center gap-2.5 border-b border-[#DCE5C8] px-5 py-4">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#6B8E23] text-white shadow-sm">
             <Clapperboard className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-sm font-semibold tracking-tight text-white">
-              Faceless Studio
+            <div className="text-sm font-semibold tracking-tight text-[#2C351B]">
+              TunTunToli Studio
             </div>
-            <div className="text-[11px] text-slate-400">Shorts & Reels MVP</div>
+            <div className="text-[11px] text-[#66734B]">Simple 7-Agent Workflow</div>
           </div>
         </div>
 
         <div className="p-3">
           <button
             onClick={onNewProject}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-medium text-white shadow-md shadow-indigo-600/20 hover:bg-indigo-500"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#6B8E23] px-3 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#5A781D]"
           >
             <Plus className="h-4 w-4" />
             New Video Project
@@ -98,8 +98,8 @@ export function Layout({
                 onClick={() => onSelectNav(item.id)}
                 className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
                   isActive
-                    ? "bg-indigo-600/15 font-medium text-indigo-300"
-                    : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                    ? "bg-[#DCE7C5] font-semibold text-[#3B4E1C] ring-1 ring-[#B8CC8E]"
+                    : "text-[#586342] hover:bg-[#E9EFE0] hover:text-[#2C351B]"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
@@ -107,7 +107,7 @@ export function Layout({
                   {item.label}
                 </span>
                 {item.badge && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                  <span className="rounded bg-[#FEF08A] px-1.5 py-0.5 text-[10px] font-medium text-[#6B5200]">
                     {item.badge}
                   </span>
                 )}
@@ -116,21 +116,21 @@ export function Layout({
           })}
         </nav>
 
-        <div className="border-t border-slate-800/80 p-4 text-xs text-slate-500">
-          Phase 1 Foundation • Local SQLite + FastAPI
+        <div className="border-t border-[#DCE5C8] p-4 text-xs text-[#6B7654]">
+          Olive & Yellow Studio • Local SQLite
         </div>
       </aside>
 
       <div className="flex flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-900/40 px-6 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE5C8] bg-white px-6 py-3.5">
           <div className="flex items-center gap-3">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#66734B]">
               Active Project:
             </span>
             <select
               value={selectedProjectId ?? ""}
               onChange={(e) => onSelectProject(Number(e.target.value))}
-              className="max-w-xs rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none"
+              className="max-w-xs rounded-lg border border-[#CED9B8] bg-[#FAFBF7] px-3 py-1.5 text-sm font-medium text-[#2C351B] focus:border-[#6B8E23] focus:outline-none"
             >
               {projects.length === 0 && <option value="">No projects yet</option>}
               {projects.map((p) => (
@@ -140,9 +140,9 @@ export function Layout({
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-            Manual-First External AI Workflow
+          <div className="flex items-center gap-2 text-xs text-[#66734B]">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#6B8E23]" />
+            Local Studio Ready (9:16)
           </div>
         </header>
 

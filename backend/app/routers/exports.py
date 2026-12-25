@@ -62,7 +62,7 @@ def render_project_video(
 
     assets = list(db.scalars(select(Asset).where(Asset.project_id == project_id)).all())
 
-    job_status, out_path, srt_path, cmd_str, err_msg = assemble_project_video(
+    job_status, out_path, srt_path, cmd_str, err_msg, probe_meta = assemble_project_video(
         project_id=project_id,
         scenes=scenes,
         assets=assets,
@@ -83,6 +83,9 @@ def render_project_video(
         output_file_path=out_path,
         subtitle_file_path=srt_path,
         ffmpeg_command=cmd_str,
+        verified_duration_seconds=probe_meta.get("verified_duration_seconds", 0.0),
+        verified_resolution=probe_meta.get("verified_resolution", ""),
+        has_audio_stream=probe_meta.get("has_audio_stream", False),
         error_message=err_msg,
     )
     db.add(job)

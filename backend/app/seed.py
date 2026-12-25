@@ -10,15 +10,21 @@ def seed_initial_data(db: Session) -> None:
     if existing is not None:
         return
 
-    character = CharacterProfile(
-        name="Tech Explainer Mascot (Glowing Blue Electron)",
-        description=(
-            "Cute stylized 3D glowing cyan-blue energy orb character with expressive white eyes, "
-            "minimalist futuristic tech aesthetic, clean silhouette, no text"
-        ),
-        visual_style="Pixar-inspired 3D scientific animation, volumetric lighting, dark studio background, 9:16 vertical",
+    existing_char = db.scalar(
+        select(CharacterProfile.id).where(
+            CharacterProfile.name == "Tech Explainer Mascot (Glowing Blue Electron)"
+        )
     )
-    db.add(character)
+    if existing_char is None:
+        character = CharacterProfile(
+            name="Tech Explainer Mascot (Glowing Blue Electron)",
+            description=(
+                "Cute stylized 3D glowing cyan-blue energy orb character with expressive white eyes, "
+                "minimalist futuristic tech aesthetic, clean silhouette, no text"
+            ),
+            visual_style="Pixar-inspired 3D scientific animation, volumetric lighting, dark studio background, 9:16 vertical",
+        )
+        db.add(character)
 
     sample_script = (
         "क्या आपने कभी सोचा है कि दीवार के 220 वोल्ट के सॉकेट से बिजली आपके फोन की छोटी सी बैटरी को जलाए बिना कैसे चार्ज करती है?\n"

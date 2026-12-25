@@ -1,7 +1,9 @@
 import type {
   Asset,
   AssetType,
+  BulkAudioJob,
   BulkImageJob,
+  BulkVideoJob,
   CharacterProfile,
   DashboardStats,
   ExportJob,
@@ -15,6 +17,7 @@ import type {
   Scene,
   StoryPhase,
   TopicResearchResponse,
+  VideoRetryApprovalChallenge,
 } from "../types/studio";
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -61,6 +64,29 @@ export const api = {
 
   deleteProject: (id: number) =>
     request<void>(`/api/projects/${id}`, { method: "DELETE" }),
+
+  deleteProjectMediaFolder: (projectId: number, mediaKind: "images" | "videos") =>
+    request<{ status: string; media_kind: string }>(
+      `/api/projects/${projectId}/media/${mediaKind}`,
+      { method: "DELETE" }
+    ),
+
+  clearAllStudioData: () =>
+    request<{ status: string }>("/api/projects/clear-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    }),
+
+  stopAllAgents: () =>
+    request<{
+      status: string;
+      stopped_image_jobs: number;
+      stopped_video_jobs: number;
+      stopped_orchestration_jobs: number;
+    }>("/api/projects/stop-all-agents", {
+      method: "POST",
+    }),
 
   listScenes: (projectId: number) =>
     request<Scene[]>(`/api/projects/${projectId}/scenes`),
@@ -189,6 +215,7 @@ export const api = {
     platform_target: string;
     target_duration_seconds: number;
     custom_instructions?: string;
+    auto_start_images?: boolean;
   }) =>
     request<OrchestrationJob>("/api/orchestrate", {
       method: "POST",
@@ -198,6 +225,11 @@ export const api = {
 
   resumeOrchestration: (jobId: number) =>
     request<OrchestrationJob>(`/api/orchestrate/${jobId}/resume`, {
+      method: "POST",
+    }),
+
+  pauseOrchestration: (jobId: number) =>
+    request<OrchestrationJob>(`/api/orchestrate/${jobId}/pause`, {
       method: "POST",
     }),
 
@@ -244,6 +276,114 @@ export const api = {
 
   cancelBulkImageJob: (jobId: string) =>
     request<BulkImageJob>(`/api/images/bulk/${jobId}/cancel`, {
+      method: "POST",
+    }),
+
+  listBulkVideoJobs: (projectId?: number) =>
+    request<BulkVideoJob[]>(
+      projectId !== undefined
+        ? `/api/videos/bulk?project_id=${projectId}`
+        : "/api/videos/bulk"
+    ),
+
+  startBulkVideoGeneration: (payload: {
+    project_id?: number;
+    story_title?: string;
+    flow_project_url?: string;
+    timeout_seconds?: number;
+  }) =>
+    request<BulkVideoJob>("/api/videos/bulk/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}`),
+
+  pauseBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/pause`, {
+      method: "POST",
+    }),
+
+  cancelBulkVideoJob: (jobId: string) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/cancel`, {
+      method: "POST",
+    }),
+
+  requestVideoRetryApproval: (jobId: string, sceneNumber: number) =>
+    request<VideoRetryApprovalChallenge>(
+      `/api/videos/bulk/${jobId}/request-retry-approval`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Studio-Approval-Source": "studio_ui",
+        },
+        body: JSON.stringify({
+          scene_number: sceneNumber,
+          operation: "approve_retry",
+        }),
+      }
+    ),
+
+  approveVideoRetry: (
+    jobId: string,
+    payload: { approval_token: string; scene_number: number }
+  ) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/approve-retry`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Approval-Source": "studio_ui",
+      },
+      body: JSON.stringify({
+        ...payload,
+        operation: "approve_retry",
+      }),
+    }),
+
+  recoverVideoSceneDownload: (jobId: string, sceneNumber: number) =>
+    request<BulkVideoJob>(
+      `/api/videos/bulk/${jobId}/scenes/${sceneNumber}/recover-download`,
+      {
+        method: "POST",
+      }
+    ),
+
+  getLatestProjectAudio: (projectId: number) =>
+    request<BulkAudioJob>(`/api/audio/bulk/project/${projectId}/latest`),
+
+  startBulkAudioGeneration: (payload: {
+    project_id?: number;
+    story_title?: string;
+  }) =>
+    request<BulkAudioJob>("/api/audio/bulk/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}`),
+
+  pauseBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/pause`, {
+      method: "POST",
+    }),
+
+  resumeBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/resume`, {
+      method: "POST",
+    }),
+
+  retryFailedBulkAudio: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/retry-failed`, {
+      method: "POST",
+    }),
+
+  cancelBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/cancel`, {
       method: "POST",
     }),
 

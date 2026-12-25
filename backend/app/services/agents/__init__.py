@@ -201,13 +201,14 @@ def _build_handoff_from_parsed(
                 )
             )
     if not characters:
+        is_tuntun = any(tok in story_title.lower() for tok in ("tuntun", "टुनटुन", "chidiya", "चिड़िया"))
         characters.append(
             StoryCharacter(
-                character_id="protagonist",
-                name="टुनटुन",
-                visual_appearance="Cute 3D cartoon songbird in vibrant colors",
-                personality="Curious and kind",
-                distinguishing_features="Expressive eyes",
+                character_id="protagonist" if is_tuntun else "main_subject",
+                name="टुनटुन" if is_tuntun else story_title[:40],
+                visual_appearance="Cute 3D cartoon songbird in vibrant colors" if is_tuntun else f"Authentic visual subject for {story_title}",
+                personality="Curious and kind" if is_tuntun else "Clear and engaging",
+                distinguishing_features="Expressive eyes" if is_tuntun else "Sharp detail and natural lighting",
             )
         )
 
@@ -230,6 +231,8 @@ def _build_handoff_from_parsed(
 
     return StoryHandoffPayload(
         story_title=str(parsed.get("story_title") or story_title).strip(),
+        hook_line=str(parsed.get("hook_line") or (structured_phases[0].narration if structured_phases else "")).strip(),
+        seekh=str(parsed.get("seekh") or (structured_phases[-1].narration if structured_phases else "")).strip(),
         target_duration_seconds=int(parsed.get("target_duration_seconds") or sum(p.duration_seconds for p in structured_phases)),
         language=str(parsed.get("language") or language).strip(),
         aspect_ratio=str(parsed.get("aspect_ratio") or "9:16").strip(),
@@ -369,12 +372,39 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
             for d in (item.get("dialogues") or [])
             if isinstance(d, dict) and str(d.get("speaker", "")).strip() and str(d.get("line", "")).strip()
         ]
+        narr_txt = str(item.get("narration_text", "")).strip()
+        dlg_hi = str(item.get("dialogue_hindi") or "").strip()
+        if not dlg_hi:
+            dlg_hi = dlgs[0].line if dlgs else narr_txt
+        spk = str(item.get("speaker") or "").strip()
+        if not spk:
+            spk = dlgs[0].speaker if dlgs else "narrator"
+
+        ph_str = str(item.get("story_phase", "")).strip()
+        c_phase = str(item.get("phase") or "").strip().lower()
+        if c_phase not in {"hook", "setup", "escalation", "payoff", "seekh"}:
+            if idx == 1:
+                c_phase = "hook"
+            elif ph_str in ("DECLARE", "ASSESSMENT"):
+                c_phase = "setup"
+            elif ph_str in ("ISOLATE", "PROCESS", "BUILD"):
+                c_phase = "escalation"
+            elif idx == len(scenes_raw):
+                c_phase = "seekh"
+            else:
+                c_phase = "payoff"
+
         validated.append(
             PlannedScene(
                 order_index=int(item.get("order_index", idx)),
-                story_phase=StoryPhase(str(item.get("story_phase", "")).strip()),
+                story_phase=StoryPhase(ph_str),
+                phase=c_phase,
                 title=str(item.get("title", f"Scene {idx}")).strip(),
-                narration_text=str(item.get("narration_text", "")).strip(),
+                narration_text=narr_txt or dlg_hi,
+                dialogue_hindi=dlg_hi,
+                speaker=spk,
+                emotion=str(item.get("emotion") or "curious").strip(),
+                sound_effect=str(item.get("sound_effect") or "").strip(),
                 dialogues=dlgs,
                 visual_description=vis_desc,
                 character_ids=c_ids,
@@ -386,10 +416,12 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
                 camera_angle=str(item.get("camera_angle", "Medium shot, 9:16 vertical")).strip(),
                 lighting_environment=str(item.get("lighting_environment", "Natural forest daylight")).strip(),
                 visual_style=str(item.get("visual_style", "3D cartoon animation, vertical 9:16")).strip(),
+                start_pose=str(item.get("start_pose", "")).strip(),
+                end_pose=str(item.get("end_pose", "")).strip(),
                 image_prompt=str(item.get("image_prompt", "")).strip(),
                 negative_prompt=str(item.get("negative_prompt", "")).strip(),
                 video_prompt=str(item.get("video_prompt", "")).strip(),
-                duration_seconds=int(item.get("duration_seconds", 5)),
+                duration_seconds=int(item.get("duration_seconds", 7)),
             )
         )
 
@@ -435,7 +467,7 @@ class ScenePlanningAgent:
         script_text: str = "",
         character_desc: str = "",
         visual_style: str = "3D cartoon animation, vertical 9:16",
-        scene_count: int = 6,
+        scene_count: int = 8,
         handoff: StoryHandoffPayload | dict | None = None,
     ) -> tuple[list[dict], str, str]:
         if handoff is not None:
@@ -468,6 +500,7 @@ class ScenePlanningAgent:
 
 
 _BASE_NEGATIVE_PROMPT = (
+    "no text, no watermark, no logo, no extra main character, "
     "text, subtitles, logos, watermarks, signatures, blurry, low resolution, "
     "extra wings, extra beaks, extra limbs, extra eyes, deformed anatomy, "
     "inconsistent character colors, duplicate characters, cropped heads, missing body parts"
@@ -476,6 +509,23 @@ _BASE_NEGATIVE_PROMPT = (
 
 class ImagePromptAgent:
     name = "image_prompt_agent"
+
+    def build_character_reference_sheet_prompt(
+        self,
+        handoff: StoryHandoffPayload,
+        visual_style: str = "High-quality 3D animated family-friendly cartoon style, vertical 9:16",
+    ) -> str:
+        """Build a canonical character reference sheet prompt (front, side, expression)."""
+        char_blocks = [
+            f"{c.name}: {c.visual_appearance}, {c.distinguishing_features}"
+            for c in handoff.characters
+        ]
+        return (
+            f"{visual_style}, character reference sheet showing front view, side profile view, and 3 facial expressions "
+            f"(happy, surprised, worried) on a clean neutral studio background. "
+            f"Characters: {'; '.join(char_blocks)}. "
+            f"Negative: no text, no watermark, no logo, no extra main character."
+        )
 
     async def refine(self, scene_title: str, visual_description: str, character_desc: str, visual_style: str) -> tuple[dict[str, str], str]:
         prompt = (
@@ -554,6 +604,8 @@ class ImagePromptAgent:
                 if isinstance(item, dict) and item.get("order_index") is not None:
                     enrichment_by_order[int(item["order_index"])] = item
 
+        ref_sheet_prompt = self.build_character_reference_sheet_prompt(handoff_model, visual_style)
+
         enriched_scenes: list[dict] = []
         for idx, sc in enumerate(scenes, start=1):
             updated = dict(sc)
@@ -561,7 +613,7 @@ class ImagePromptAgent:
             c_ids = list(updated.get("character_ids") or [])
             o_ids = list(updated.get("object_ids") or [])
 
-            # Deterministic Character Identity Lock (only visible characters)
+            # Deterministic Character Identity Lock (word-for-word identical across scenes)
             locked_chars = [
                 f"{char_map[cid].name}: {char_map[cid].visual_appearance}, {char_map[cid].distinguishing_features}"
                 for cid in c_ids
@@ -600,6 +652,7 @@ class ImagePromptAgent:
             if frame_comp:
                 prompt_parts.append(f"Detail: {frame_comp}")
 
+            updated["character_reference_sheet_prompt"] = ref_sheet_prompt
             updated["image_prompt"] = ". ".join(prompt_parts)
 
             # Deterministic Scene-Aware Negative Prompt
@@ -800,16 +853,29 @@ class AnimationPromptAgent:
             ]
             if char_lock:
                 parts.append(f"Visible Characters: {char_lock}. Character Motion: {char_move}.")
+            else:
+                parts.append(f"Character Motion: {char_move}.")
             if obj_lock:
                 parts.append(f"Object Physics ({obj_lock}): {obj_move}.")
             else:
                 parts.append(f"Object Motion: {obj_move}.")
+
+            speaker_val = str(updated.get("speaker") or "narrator").strip().lower()
+            has_char_dialogue = bool(updated.get("dialogues")) or (speaker_val not in ("", "narrator"))
+            mouth_rule = (
+                "mouth moves in sync with the Hindi dialogue, one speaker at a time"
+                if has_char_dialogue
+                else "mouth closed, reacting expression only"
+            )
+
             parts.extend([
                 f"Environment: {env_move}.",
                 f"Camera: {cam_move}.",
                 f"Pacing: {pacing}.",
                 f"End Pose: {end_pose}.",
                 f"Transition: {trans}.",
+                f"Lip Sync: {mouth_rule}.",
+                "Avoid: no text, no watermark, no extra characters, no changed face, no frozen character.",
             ])
 
             updated["start_pose"] = start_pose

@@ -32,6 +32,9 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
             ("tags", "TEXT NOT NULL DEFAULT ''"),
             ("story_handoff_json", "TEXT NOT NULL DEFAULT ''"),
             ("qc_report_json", "TEXT NOT NULL DEFAULT ''"),
+            ("hook_line", "TEXT NOT NULL DEFAULT ''"),
+            ("seekh", "TEXT NOT NULL DEFAULT ''"),
+            ("target_duration_seconds", "INTEGER NOT NULL DEFAULT 56"),
         ],
         "scenes": [
             ("dialogues_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -40,6 +43,18 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
             ("camera_angle", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("lighting_environment", "VARCHAR(200) NOT NULL DEFAULT ''"),
             ("visual_style", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("phase", "VARCHAR(30) NOT NULL DEFAULT 'hook'"),
+            ("dialogue_hindi", "TEXT NOT NULL DEFAULT ''"),
+            ("speaker", "VARCHAR(120) NOT NULL DEFAULT 'narrator'"),
+            ("emotion", "VARCHAR(80) NOT NULL DEFAULT 'curious'"),
+            ("sound_effect", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("audio_path", "TEXT NOT NULL DEFAULT ''"),
+            ("audio_status", "VARCHAR(30) NOT NULL DEFAULT 'pending'"),
+        ],
+        "export_jobs": [
+            ("verified_duration_seconds", "REAL NOT NULL DEFAULT 0"),
+            ("verified_resolution", "VARCHAR(30) NOT NULL DEFAULT ''"),
+            ("has_audio_stream", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
     }
     with target_engine.begin() as conn:

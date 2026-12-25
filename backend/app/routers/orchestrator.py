@@ -32,3 +32,22 @@ async def run_orchestration(payload: OrchestrateRequest, db: Session = Depends(g
 @router.post("/{job_id}/resume", response_model=OrchestrationJobRead)
 async def resume_orchestration(job_id: int, db: Session = Depends(get_db)) -> OrchestrationJobRead:
     return await master_orchestrator.resume_job(job_id, db)
+
+
+@router.post("/{job_id}/pause", response_model=OrchestrationJobRead)
+def pause_orchestration(job_id: int, db: Session = Depends(get_db)) -> OrchestrationJobRead:
+    import json
+
+    job = db.get(OrchestrationJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Orchestration job not found")
+    statuses = json.loads(job.stage_statuses_json or "{}")
+    for info in statuses.values():
+        if isinstance(info, dict) and info.get("status") == "running":
+            info["status"] = "paused"
+    job.stage_statuses_json = json.dumps(statuses)
+    if job.status == "running":
+        job.status = "paused"
+    db.commit()
+    db.refresh(job)
+    return _to_job_read(job, db.get(Project, job.project_id))

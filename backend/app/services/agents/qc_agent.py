@@ -2,6 +2,7 @@ import re
 from app.schemas import (
     FinalQcReport,
     QcCategoryScore,
+    QcChecklistItem,
     QcCorrectionRecommendation,
     StoryHandoffPayload,
 )
@@ -294,10 +295,197 @@ class FinalQualityControlAgent:
         # Critical failures ALWAYS force FAIL regardless of score
         qc_status = "FAIL" if (critical_errors or overall_score < 70) else "PASS"
 
+        # --- 10-Point Locked Production Checklist ---
+        checklist: list[QcChecklistItem] = []
+
+        # 1. Total duration 55-60s (or within target if legacy test < 55s)
+        dur_ok = (55 <= total_dur <= 60) if handoff_model.target_duration_seconds >= 55 else (abs(drift) <= 2)
+        checklist.append(
+            QcChecklistItem(
+                key="total_duration_55_60",
+                label="Total duration 55-60 seconds",
+                passed=dur_ok,
+                reason="" if dur_ok else f"Total duration is {total_dur}s (expected 55-60s).",
+                target_agent="" if dur_ok else "storyboard",
+            )
+        )
+
+        # 2. Every scene has dialogue_hindi
+        missing_dlg_scenes = [
+            idx for idx, sc in enumerate(scenes, start=1)
+            if not str(sc.get("dialogue_hindi") or sc.get("narration_text") or "").strip()
+        ]
+        checklist.append(
+            QcChecklistItem(
+                key="dialogue_hindi_present",
+                label="Every scene has dialogue_hindi",
+                passed=len(missing_dlg_scenes) == 0,
+                reason="" if not missing_dlg_scenes else f"Missing dialogue_hindi in scenes: {missing_dlg_scenes}",
+                failed_scenes=missing_dlg_scenes,
+                target_agent="storyboard" if missing_dlg_scenes else "",
+            )
+        )
+
+        # 3. Audio completed & audio duration <= scene duration
+        audio_bad_scenes: list[int] = []
+        audio_checked = any(sc.get("audio_status") for sc in scenes)
+        for idx, sc in enumerate(scenes, start=1):
+            a_stat = str(sc.get("audio_status") or "").lower()
+            a_dur = float(sc.get("audio_duration_seconds") or 0.0)
+            s_dur = float(sc.get("duration_seconds") or 7)
+            if a_stat in ("failed", "qc_failed") or (a_dur > s_dur + 0.25):
+                audio_bad_scenes.append(idx)
+            elif audio_checked and a_stat != "completed":
+                audio_bad_scenes.append(idx)
+        checklist.append(
+            QcChecklistItem(
+                key="audio_completed_and_fit",
+                label="Audio completed and within scene duration",
+                passed=len(audio_bad_scenes) == 0,
+                reason=(
+                    ""
+                    if not audio_bad_scenes
+                    else f"Audio missing/failed or exceeds scene duration in scenes: {audio_bad_scenes}"
+                ),
+                failed_scenes=audio_bad_scenes,
+                target_agent="audio" if audio_bad_scenes else "",
+            )
+        )
+        if audio_bad_scenes:
+            for s_idx in audio_bad_scenes:
+                recommendations.append(
+                    QcCorrectionRecommendation(
+                        scene_index=s_idx,
+                        target_agent="audio",
+                        problem=f"Scene {s_idx} audio incomplete or exceeds duration",
+                        reason="Hindi TTS audio must complete and fit within scene duration.",
+                        suggested_correction=f"Regenerate Hindi audio for Scene {s_idx} only.",
+                        regeneration_recommended=True,
+                    )
+                )
+
+        # 4. Character consistency (canonical features + ref sheet match)
+        char_fail_scenes = [
+            rec.scene_index for rec in recommendations
+            if rec.scene_index is not None and "character" in rec.problem.lower()
+        ]
+        checklist.append(
+            QcChecklistItem(
+                key="character_consistency",
+                label="Character consistency with reference sheet",
+                passed=len(char_fail_scenes) == 0 and char_score >= 12,
+                reason="" if not char_fail_scenes else f"Character consistency issue in scenes: {char_fail_scenes}",
+                failed_scenes=char_fail_scenes,
+                target_agent="agent4" if char_fail_scenes else "",
+            )
+        )
+
+        # 5. Character movement in every scene (not zoom-only)
+        zoom_only_scenes = [
+            idx for idx, sc in enumerate(scenes, start=1)
+            if "zoom" in str(sc.get("video_prompt", "")).lower()
+            and "character motion" not in str(sc.get("video_prompt", "")).lower()
+            and "animation" not in str(sc.get("video_prompt", "")).lower()
+        ]
+        checklist.append(
+            QcChecklistItem(
+                key="character_movement_not_zoom_only",
+                label="Natural character movement (not zoom-only)",
+                passed=len(zoom_only_scenes) == 0,
+                reason="" if not zoom_only_scenes else f"Zoom-only motion detected in scenes: {zoom_only_scenes}",
+                failed_scenes=zoom_only_scenes,
+                target_agent="agent5" if zoom_only_scenes else "",
+            )
+        )
+
+        # 6. Mouth sync line in video prompts
+        mouth_fail_scenes: list[int] = []
+        for idx, sc in enumerate(scenes, start=1):
+            vp = str(sc.get("video_prompt", "")).lower()
+            if vp and ("mouth moves in sync" not in vp and "mouth closed" not in vp):
+                mouth_fail_scenes.append(idx)
+        checklist.append(
+            QcChecklistItem(
+                key="mouth_sync_prompt",
+                label="Mouth sync / closed-mouth rule in video prompts",
+                passed=len(mouth_fail_scenes) == 0,
+                reason="" if not mouth_fail_scenes else f"Missing mouth-sync/closed-mouth directive in scenes: {mouth_fail_scenes}",
+                failed_scenes=mouth_fail_scenes,
+                target_agent="agent5" if mouth_fail_scenes else "",
+            )
+        )
+
+        # 7. No two consecutive identical scenes
+        dup_scenes: list[int] = []
+        for idx in range(1, len(scenes)):
+            prev_sc, cur_sc = scenes[idx - 1], scenes[idx]
+            if (
+                str(prev_sc.get("camera_angle", "")).strip() == str(cur_sc.get("camera_angle", "")).strip()
+                and str(prev_sc.get("character_actions", "")).strip() == str(cur_sc.get("character_actions", "")).strip()
+                and str(prev_sc.get("dialogue_hindi", "")).strip() == str(cur_sc.get("dialogue_hindi", "")).strip()
+            ):
+                dup_scenes.append(idx + 1)
+        checklist.append(
+            QcChecklistItem(
+                key="no_consecutive_identical_scenes",
+                label="No two consecutive identical scenes",
+                passed=len(dup_scenes) == 0,
+                reason="" if not dup_scenes else f"Consecutive identical scenes: {dup_scenes}",
+                failed_scenes=dup_scenes,
+                target_agent="agent4" if dup_scenes else "",
+            )
+        )
+
+        # 8. Hook in first scene, seekh in last scene
+        hook_seekh_ok = True
+        if scenes:
+            first_ph = _phase_str(scenes[0].get("story_phase", ""))
+            last_ph = _phase_str(scenes[-1].get("story_phase", ""))
+            hook_seekh_ok = (first_ph == "DECLARE") and (last_ph == "REVEAL")
+        checklist.append(
+            QcChecklistItem(
+                key="hook_first_seekh_last",
+                label="Hook in first scene, seekh in last scene",
+                passed=hook_seekh_ok,
+                reason="" if hook_seekh_ok else "First scene must be hook (DECLARE) and last scene seekh (REVEAL).",
+                target_agent="" if hook_seekh_ok else "storyboard",
+            )
+        )
+
+        # 9. No watermark/garbled text in negative prompts
+        wm_fail_scenes = [
+            idx for idx, sc in enumerate(scenes, start=1)
+            if "watermark" not in str(sc.get("negative_prompt", "")).lower()
+        ]
+        checklist.append(
+            QcChecklistItem(
+                key="no_watermark_or_garbled_text",
+                label="Watermark & garbled text exclusions active",
+                passed=len(wm_fail_scenes) == 0,
+                reason="" if not wm_fail_scenes else f"Missing watermark exclusion in scenes: {wm_fail_scenes}",
+                failed_scenes=wm_fail_scenes,
+                target_agent="agent4" if wm_fail_scenes else "",
+            )
+        )
+
+        # 10. Music level below dialogue (bgm_volume <= 0.25)
+        bgm_vol = float(scenes[0].get("bgm_volume", 0.18)) if scenes else 0.18
+        bgm_ok = bgm_vol <= 0.25
+        checklist.append(
+            QcChecklistItem(
+                key="music_ducked_below_dialogue",
+                label="Background music level below dialogue",
+                passed=bgm_ok,
+                reason="" if bgm_ok else f"BGM volume {bgm_vol} is too loud (must be <= 0.25).",
+                target_agent="" if bgm_ok else "audio",
+            )
+        )
+
         return FinalQcReport(
             qc_status=qc_status,
             overall_score=overall_score,
             category_scores=categories,
+            checklist=checklist,
             critical_errors=critical_errors,
             warnings=warnings,
             correction_recommendations=recommendations,

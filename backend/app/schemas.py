@@ -32,10 +32,13 @@ class AssetType(str, Enum):
 class ProjectCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     topic: str = Field(..., min_length=1)
-    language: str = "hi"
+    language: str = "hindi"
     platform_target: str = "youtube_shorts"
     target_resolution: str = "1080x1920"
     target_fps: int = 30
+    hook_line: str = ""
+    seekh: str = ""
+    target_duration_seconds: int = Field(default=56, ge=15, le=90)
     notes: str = ""
 
 
@@ -45,6 +48,9 @@ class ProjectUpdate(BaseModel):
     language: str | None = None
     platform_target: str | None = None
     status: ProjectStatus | None = None
+    hook_line: str | None = None
+    seekh: str | None = None
+    target_duration_seconds: int | None = Field(default=None, ge=15, le=90)
     script_text: str | None = None
     script_approved: bool | None = None
     seo_title: str | None = None
@@ -66,6 +72,9 @@ class ProjectRead(BaseModel):
     language: str
     platform_target: str
     status: ProjectStatus
+    hook_line: str = ""
+    seekh: str = ""
+    target_duration_seconds: int = 56
     script_text: str
     script_approved: bool
     seo_title: str
@@ -84,8 +93,15 @@ class ProjectRead(BaseModel):
 class SceneCreate(BaseModel):
     order_index: int = Field(default=1, ge=1)
     story_phase: StoryPhase = StoryPhase.DECLARE
+    phase: str = "hook"
     title: str = Field(..., min_length=1, max_length=200)
     narration_text: str = ""
+    dialogue_hindi: str = ""
+    speaker: str = "narrator"
+    emotion: str = "curious"
+    sound_effect: str = ""
+    audio_path: str = ""
+    audio_status: str = "pending"
     visual_description: str = ""
     character_description: str = ""
     camera_angle: str = ""
@@ -101,8 +117,15 @@ class SceneCreate(BaseModel):
 class SceneUpdate(BaseModel):
     order_index: int | None = Field(default=None, ge=1)
     story_phase: StoryPhase | None = None
+    phase: str | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     narration_text: str | None = None
+    dialogue_hindi: str | None = None
+    speaker: str | None = None
+    emotion: str | None = None
+    sound_effect: str | None = None
+    audio_path: str | None = None
+    audio_status: str | None = None
     visual_description: str | None = None
     character_description: str | None = None
     camera_angle: str | None = None
@@ -122,8 +145,15 @@ class SceneRead(BaseModel):
     project_id: int
     order_index: int
     story_phase: StoryPhase
+    phase: str = "hook"
     title: str
     narration_text: str
+    dialogue_hindi: str = ""
+    speaker: str = "narrator"
+    emotion: str = "curious"
+    sound_effect: str = ""
+    audio_path: str = ""
+    audio_status: str = "pending"
     dialogues_json: str = "[]"
     visual_description: str
     character_description: str
@@ -190,6 +220,9 @@ class TopicResearchRequest(BaseModel):
 class TopicIdea(BaseModel):
     title: str
     hook_question: str
+    hook_line: str = ""
+    seekh: str = ""
+    title_draft: str = ""
     angle: str
     suggested_phases: list[StoryPhase]
 
@@ -230,16 +263,27 @@ class QcCategoryScore(BaseModel):
 
 class QcCorrectionRecommendation(BaseModel):
     scene_index: int | None = None
+    target_agent: str = ""  # agent4 | agent5 | audio | storyboard
     problem: str
     reason: str
     suggested_correction: str
     regeneration_recommended: bool = True
 
 
+class QcChecklistItem(BaseModel):
+    key: str
+    label: str
+    passed: bool
+    reason: str = ""
+    failed_scenes: list[int] = Field(default_factory=list)
+    target_agent: str = ""
+
+
 class FinalQcReport(BaseModel):
     qc_status: str  # PASS | FAIL
     overall_score: int
     category_scores: list[QcCategoryScore]
+    checklist: list[QcChecklistItem] = Field(default_factory=list)
     critical_errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     correction_recommendations: list[QcCorrectionRecommendation] = Field(default_factory=list)
@@ -257,12 +301,13 @@ class StoryboardGenerationResponse(BaseModel):
 class OrchestrateRequest(BaseModel):
     topic: str = Field(..., min_length=1)
     title: str = ""
-    language: str = "hi"
+    language: str = "hindi"
     platform_target: str = "youtube_shorts"
     visual_style: str = "High-quality 3D animated family-friendly cartoon style, vertical 9:16"
-    target_duration_seconds: int = Field(default=38, ge=15, le=90)
+    target_duration_seconds: int = Field(default=56, ge=15, le=90)
     project_id: int | None = None
     custom_instructions: str = ""
+    auto_start_images: bool = False
 
 
 class StageStatusInfo(BaseModel):
@@ -359,6 +404,130 @@ class ProviderStatusResponse(BaseModel):
     free_tier_note: str
 
 
+class BulkVideoSceneInput(BaseModel):
+    scene_id: int | None = None
+    order_index: int = Field(..., ge=1)
+    title: str = ""
+    video_prompt: str = Field(..., min_length=3)
+    image_path: str = ""
+    duration_seconds: int = Field(default=5, ge=2, le=15)
+
+
+class BulkVideoStartRequest(BaseModel):
+    project_id: int | None = None
+    story_title: str = ""
+    flow_project_url: str = ""
+    scenes: list[BulkVideoSceneInput] = Field(default_factory=list)
+    timeout_seconds: int = Field(default=180, ge=30, le=600)
+
+
+class BulkVideoSceneStatusRead(BaseModel):
+    scene_id: int | None = None
+    scene_number: int
+    title: str
+    video_prompt: str
+    image_path: str = ""
+    duration_seconds: int = 5
+    status: str  # pending | submitting | generating | generated | downloading | completed | recovery_required | failed_pre_submit
+    pre_submit_verified: bool = False
+    submission_confirmed: bool = False
+    attempts: int = 0
+    generated_video_url: str = ""
+    video_url_type: str = ""  # https | blob | data | unknown
+    flow_project_url: str = ""
+    local_video_path: str = ""
+    video_url: str = ""
+    video_format: str = ""
+    file_size_bytes: int = 0
+    error_message: str = ""
+    updated_at: str = ""
+
+
+class BulkVideoJobRead(BaseModel):
+    job_id: str
+    project_id: int | None = None
+    story_title: str
+    story_slug: str
+    status: str
+    total_scenes: int
+    completed_scenes: int
+    failed_scenes: int
+    uncertain_scenes: int
+    pending_scenes: int
+    current_scene_number: int | None = None
+    manifest_url: str = ""
+    error_message: str = ""
+    scenes: list[BulkVideoSceneStatusRead] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class VideoRetryApprovalChallengeRequest(BaseModel):
+    scene_number: int = Field(..., ge=1)
+    operation: str = Field(default="approve_retry", pattern="^approve_retry$")
+
+
+class VideoRetryApprovalChallengeResponse(BaseModel):
+    approval_token: str
+    job_id: str
+    scene_number: int
+    operation: str
+    expires_at: datetime
+
+
+class VideoApproveRetryRequest(BaseModel):
+    approval_token: str = Field(..., min_length=16)
+    scene_number: int = Field(..., ge=1)
+    operation: str = Field(default="approve_retry", pattern="^approve_retry$")
+
+
+class BulkAudioSceneInput(BaseModel):
+    scene_id: int | None = None
+    order_index: int = Field(..., ge=1)
+    title: str = ""
+    dialogue_hindi: str = ""
+    speaker: str = "narrator"
+    duration_seconds: int = Field(default=7, ge=1, le=30)
+
+
+class BulkAudioStartRequest(BaseModel):
+    project_id: int | None = None
+    story_title: str = ""
+    scenes: list[BulkAudioSceneInput] = Field(default_factory=list)
+
+
+class BulkAudioSceneStatusRead(BaseModel):
+    scene_id: int | None = None
+    scene_number: int
+    title: str
+    dialogue_hindi: str = ""
+    speaker: str = "narrator"
+    scene_duration_seconds: int = 7
+    audio_duration_seconds: float = 0.0
+    status: str  # pending | generating | completed | failed | qc_failed
+    audio_path: str = ""
+    error_message: str = ""
+    updated_at: str = ""
+
+
+class BulkAudioJobRead(BaseModel):
+    job_id: str
+    project_id: int | None = None
+    story_title: str
+    story_slug: str
+    provider: str
+    status: str
+    total_scenes: int
+    completed_scenes: int
+    failed_scenes: int
+    pending_scenes: int
+    current_scene_number: int | None = None
+    error_message: str = ""
+    scenes: list[BulkAudioSceneStatusRead] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
 class ExportRequest(BaseModel):
     resolution: str = "1080x1920"
     fps: int = Field(default=30, ge=15, le=60)
@@ -380,6 +549,9 @@ class ExportJobRead(BaseModel):
     output_file_path: str
     subtitle_file_path: str
     ffmpeg_command: str
+    verified_duration_seconds: float = 0.0
+    verified_resolution: str = ""
+    has_audio_stream: bool = False
     error_message: str
     created_at: datetime
 
@@ -448,8 +620,10 @@ class StoryObject(BaseModel):
 
 class StoryHandoffPayload(BaseModel):
     story_title: str = Field(..., min_length=1)
+    hook_line: str = ""
+    seekh: str = ""
     target_duration_seconds: int = Field(..., ge=15, le=90)
-    language: str = "hi"
+    language: str = "hindi"
     aspect_ratio: str = "9:16"
     phases: list[StructuredPhase] = Field(..., min_length=6, max_length=6)
     characters: list[StoryCharacter] = Field(..., min_length=1)
@@ -459,8 +633,13 @@ class StoryHandoffPayload(BaseModel):
 class PlannedScene(BaseModel):
     order_index: int = Field(..., ge=1)
     story_phase: StoryPhase
+    phase: str = "hook"
     title: str = Field(..., min_length=1)
     narration_text: str = ""
+    dialogue_hindi: str = ""
+    speaker: str = "narrator"
+    emotion: str = "curious"
+    sound_effect: str = ""
     dialogues: list[DialogueLine] = Field(default_factory=list)
     visual_description: str = Field(..., min_length=5)
     character_ids: list[str] = Field(default_factory=list)
