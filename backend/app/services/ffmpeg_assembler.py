@@ -98,6 +98,50 @@ def _parse_resolution(resolution: str) -> tuple[int, int]:
     return 1080, 1920
 
 
+def _detect_frozen_lead_in(video_path: Path, max_trim: float = 0.6) -> float:
+    """Detect frozen lead-in frames at the start of a clip so they can be trimmed without cutting speech."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not video_path.is_file():
+        return 0.0
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-v",
+            "info",
+            "-t",
+            "1.0",
+            "-i",
+            str(video_path),
+            "-vf",
+            "freezedetect=n=-60dB:d=0.12",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    import re as _re
+
+    m_start = _re.search(r"freeze_start:\s*([0-9.]+)", proc.stderr or "")
+    m_dur = _re.search(r"freeze_duration:\s*([0-9.]+)", proc.stderr or "")
+    if m_start and m_dur:
+        f_start = float(m_start.group(1))
+        f_dur = float(m_dur.group(1))
+        if f_start <= 0.15 and f_dur > 0.12:
+            return min(max_trim, round(f_dur, 2))
+    return 0.0
+
+
+def _has_drawtext_filter() -> bool:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return False
+    proc = subprocess.run([ffmpeg_bin, "-filters"], capture_output=True, text=True, check=False)
+    return "drawtext" in (proc.stdout or "")
+
+
 def assemble_project_video(
     project_id: int,
     scenes: list[Scene],
@@ -107,6 +151,8 @@ def assemble_project_video(
     include_subtitles: bool,
     bgm_volume: float,
     use_images_as_fallback: bool,
+    audio_mode: str = "narrator",
+    include_subscribe_overlay: bool = True,
 ) -> tuple[str, str, str, str, str, dict]:
     """
     Build SRT + FFmpeg command, enforce 60s hard cap, sync per-scene Hindi audio + ducked BGM,
@@ -178,9 +224,12 @@ def assemble_project_video(
         if is_image:
             cmd.extend(["-loop", "1", "-t", str(dur), "-i", str(path)])
         else:
+            trim_start = _detect_frozen_lead_in(path)
+            if trim_start > 0:
+                cmd.extend(["-ss", str(trim_start)])
             cmd.extend(["-t", str(dur), "-i", str(path)])
         filter_parts.append(
-            f"[{idx}:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"[{idx}:v]scale={width}:{height}:flags=lanczos:force_original_aspect_ratio=decrease,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{idx}]"
         )
         concat_inputs.append(f"[v{idx}]")
@@ -189,14 +238,24 @@ def assemble_project_video(
     concat_chain = "".join(concat_inputs) + f"concat=n={n_vis}:v=1:a=0[vbase]"
     filter_parts.append(concat_chain)
 
+    cur_v = "[vbase]"
     if include_subtitles and srt_disk.stat().st_size > 0:
         escaped_srt = str(srt_disk).replace(":", "\\:")
         filter_parts.append(
-            f"[vbase]subtitles='{escaped_srt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Alignment=2'[vout]"
+            f"{cur_v}subtitles='{escaped_srt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Alignment=2'[vsub]"
         )
-        video_map = "[vout]"
-    else:
-        video_map = "[vbase]"
+        cur_v = "[vsub]"
+
+    if include_subscribe_overlay and _has_drawtext_filter():
+        sub_start = max(0.0, float(total_duration) - 4.0)
+        filter_parts.append(
+            f"{cur_v}drawtext=text='ऐसी ही कहानियों के लिए सब्सक्राइब करें!':"
+            f"fontsize=38:fontcolor=white:box=1:boxcolor=0xDC2626@0.88:boxborderw=14:"
+            f"x=(w-text_w)/2:y=h-220:enable='between(t,{sub_start},{total_duration})'[vout]"
+        )
+        cur_v = "[vout]"
+
+    video_map = cur_v
 
     # Audio: prefer per-scene Hindi audio synced to each scene duration; fallback to project voiceover
     per_scene_audio: list[tuple[Path, float]] = []
@@ -219,36 +278,41 @@ def assemble_project_video(
         a_concat_labels: list[str] = []
         for idx, (apath, dur) in enumerate(per_scene_audio):
             cmd.extend(["-i", str(apath)])
+            fade_out_st = max(0.0, dur - 0.05)
+            # 0.3s quiet margin at start + 50ms fade in/out + loudness normalization
             filter_parts.append(
-                f"[{audio_idx}:a]aresample=44100,apad=whole_dur={dur},atrim=0:{dur}[sa{idx}]"
+                f"[{audio_idx}:a]aresample=48000,adelay=300|300,apad=whole_dur={dur},atrim=0:{dur},"
+                f"afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_st}:d=0.05[sa{idx}]"
             )
             a_concat_labels.append(f"[sa{idx}]")
             audio_idx += 1
-        filter_parts.append("".join(a_concat_labels) + f"concat=n={len(per_scene_audio)}:v=0:a=1[vo]")
+        filter_parts.append("".join(a_concat_labels) + f"concat=n={len(per_scene_audio)}:v=0:a=1,loudnorm=I=-16:TP=-1.5:LRA=11[vo]")
         has_vo = True
     elif vo_assets:
         vo_path = _resolve_media_disk_path(vo_assets[0].file_path)
         if vo_path:
             cmd.extend(["-i", str(vo_path)])
-            filter_parts.append(f"[{audio_idx}:a]aresample=44100[vo]")
+            filter_parts.append(f"[{audio_idx}:a]aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11[vo]")
             audio_idx += 1
             has_vo = True
-    elif visual_inputs and all(not is_img for _, _, is_img in visual_inputs):
-        # Preserve built-in audio from generated video clips when no separate voiceover is provided
+    elif audio_mode == "character_voice" and visual_inputs and all(not is_img for _, _, is_img in visual_inputs):
+        # Preserve built-in audio from generated video clips in character_voice mode
         clips_with_audio = [probe_exported_video(p)[2] for p, _, _ in visual_inputs]
         if any(clips_with_audio):
             clip_a_labels: list[str] = []
             for idx, (path, dur, _) in enumerate(visual_inputs):
+                fade_out_st = max(0.0, dur - 0.05)
                 if clips_with_audio[idx]:
                     filter_parts.append(
-                        f"[{idx}:a]aresample=44100,apad=whole_dur={dur},atrim=0:{dur}[ca{idx}]"
+                        f"[{idx}:a]aresample=48000,apad=whole_dur={dur},atrim=0:{dur},"
+                        f"afade=t=in:st=0:d=0.05,afade=t=out:st={fade_out_st}:d=0.05[ca{idx}]"
                     )
                 else:
                     filter_parts.append(
-                        f"anullsrc=r=44100:cl=stereo:d={dur}[ca{idx}]"
+                        f"anullsrc=r=48000:cl=stereo:d={dur}[ca{idx}]"
                     )
                 clip_a_labels.append(f"[ca{idx}]")
-            filter_parts.append("".join(clip_a_labels) + f"concat=n={len(visual_inputs)}:v=0:a=1[vo]")
+            filter_parts.append("".join(clip_a_labels) + f"concat=n={len(visual_inputs)}:v=0:a=1,loudnorm=I=-16:TP=-1.5:LRA=11[vo]")
             has_vo = True
 
     if bgm_asset:
@@ -276,7 +340,7 @@ def assemble_project_video(
     cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", video_map])
     if audio_map:
         cmd.extend(["-map", audio_map, "-c:a", "aac", "-b:a", "192k"])
-    cmd.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest", str(out_disk)])
+    cmd.extend(["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest", str(out_disk)])
 
     cmd_str = " ".join(shlex.quote(part) for part in cmd)
 

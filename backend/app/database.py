@@ -34,7 +34,11 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
             ("qc_report_json", "TEXT NOT NULL DEFAULT ''"),
             ("hook_line", "TEXT NOT NULL DEFAULT ''"),
             ("seekh", "TEXT NOT NULL DEFAULT ''"),
-            ("target_duration_seconds", "INTEGER NOT NULL DEFAULT 56"),
+            ("target_duration_seconds", "INTEGER NOT NULL DEFAULT 60"),
+            ("audio_mode", "VARCHAR(30) NOT NULL DEFAULT 'narrator'"),
+        ],
+        "orchestration_jobs": [
+            ("audio_mode", "VARCHAR(30) NOT NULL DEFAULT 'narrator'"),
         ],
         "scenes": [
             ("dialogues_json", "TEXT NOT NULL DEFAULT '[]'"),

@@ -1,10 +1,13 @@
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import subprocess
 from typing import Any, Literal
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class BrowserConnectionError(RuntimeError):
@@ -37,9 +40,8 @@ class BrowserManager:
         self.executable_path = (
             executable_path if executable_path is not None else settings.chrome_executable_path
         ).strip()
-        self.profile_dir = Path(
-            profile_dir if profile_dir is not None else settings.chrome_profile_dir
-        ).resolve()
+        raw_profile = profile_dir if profile_dir is not None else settings.chrome_profile_dir
+        self.profile_dir = Path(os.path.expandvars(raw_profile)).expanduser().resolve()
         self.headless = settings.browser_headless if headless is None else headless
 
     def _is_pid_alive(self, pid: int) -> bool:
@@ -141,8 +143,15 @@ class BrowserManager:
                 if not fallback_to_profile:
                     await pw.stop()
                     raise BrowserConnectionError(
-                        f"CDP connection refused at {self.cdp_url}: {exc}"
+                        f"CDP connection refused at {self.cdp_url}: {exc}. "
+                        "Launch Chrome with --remote-debugging-port=9222 --user-data-dir=\"$HOME/chrome-flow-profile\""
                     ) from exc
+                logger.warning(
+                    "CDP connection to %s failed (%s); falling back to persistent profile at '%s'",
+                    self.cdp_url,
+                    exc,
+                    self.profile_dir,
+                )
 
         # 2. Fallback: Dedicated isolated persistent Chrome automation profile
         lock_state = self.get_profile_lock_state()
@@ -169,7 +178,11 @@ class BrowserManager:
                 executable_path=self.executable_path,
                 headless=self.headless,
                 viewport={"width": 1280, "height": 840},
-                args=["--no-first-run", "--no-default-browser-check"],
+                args=[
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             page = await context.new_page()
             return BrowserSession(

@@ -38,7 +38,8 @@ class ProjectCreate(BaseModel):
     target_fps: int = 30
     hook_line: str = ""
     seekh: str = ""
-    target_duration_seconds: int = Field(default=56, ge=15, le=90)
+    target_duration_seconds: int = Field(default=60, ge=15, le=90)
+    audio_mode: str = Field(default="narrator", pattern="^(narrator|character_voice)$")
     notes: str = ""
 
 
@@ -51,6 +52,7 @@ class ProjectUpdate(BaseModel):
     hook_line: str | None = None
     seekh: str | None = None
     target_duration_seconds: int | None = Field(default=None, ge=15, le=90)
+    audio_mode: str | None = Field(default=None, pattern="^(narrator|character_voice)$")
     script_text: str | None = None
     script_approved: bool | None = None
     seo_title: str | None = None
@@ -74,7 +76,8 @@ class ProjectRead(BaseModel):
     status: ProjectStatus
     hook_line: str = ""
     seekh: str = ""
-    target_duration_seconds: int = 56
+    target_duration_seconds: int = 60
+    audio_mode: str = "narrator"
     script_text: str
     script_approved: bool
     seo_title: str
@@ -304,7 +307,8 @@ class OrchestrateRequest(BaseModel):
     language: str = "hindi"
     platform_target: str = "youtube_shorts"
     visual_style: str = "High-quality 3D animated family-friendly cartoon style, vertical 9:16"
-    target_duration_seconds: int = Field(default=56, ge=15, le=90)
+    target_duration_seconds: int = Field(default=60, ge=15, le=90)
+    audio_mode: str = Field(default="narrator", pattern="^(narrator|character_voice)$")
     project_id: int | None = None
     custom_instructions: str = ""
     auto_start_images: bool = False
@@ -534,6 +538,8 @@ class ExportRequest(BaseModel):
     include_subtitles: bool = True
     bgm_volume: float = Field(default=0.18, ge=0.0, le=1.0)
     use_images_as_fallback: bool = True
+    audio_mode: str = Field(default="narrator", pattern="^(narrator|character_voice)$")
+    include_subscribe_overlay: bool = True
 
 
 class ExportJobRead(BaseModel):
@@ -657,6 +663,8 @@ class PlannedScene(BaseModel):
     video_prompt: str = ""
     start_pose: str = ""
     end_pose: str = ""
+    start_object_state: str = ""
+    end_object_state: str = ""
     camera_movement: str = ""
     motion_pacing: str = ""
     duration_seconds: int = Field(..., ge=1, le=30)

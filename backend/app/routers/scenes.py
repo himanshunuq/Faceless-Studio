@@ -24,6 +24,33 @@ def list_scenes(project_id: int, db: Session = Depends(get_db)) -> list[Scene]:
     return list(db.scalars(stmt).all())
 
 
+@router.post("/deduplicate-prompts", response_model=list[SceneRead])
+def deduplicate_scene_prompts(project_id: int, db: Session = Depends(get_db)) -> list[Scene]:
+    """Ensure every scene in the project has a unique video_prompt before pre-submit verification."""
+    _ensure_project(db, project_id)
+    scenes = list(
+        db.scalars(
+            select(Scene).where(Scene.project_id == project_id).order_by(Scene.order_index.asc(), Scene.id.asc())
+        ).all()
+    )
+    seen: set[str] = set()
+    changed = False
+    for sc in scenes:
+        vp = (sc.video_prompt or sc.visual_description or sc.title).strip()
+        if vp in seen:
+            note = (sc.camera_angle or sc.title or f"beat {sc.order_index}").strip()
+            sc.video_prompt = f"Scene {sc.order_index} ({note}): {vp}"
+            seen.add(sc.video_prompt)
+            changed = True
+        else:
+            seen.add(vp)
+    if changed:
+        db.commit()
+        for sc in scenes:
+            db.refresh(sc)
+    return scenes
+
+
 @router.post("", response_model=SceneRead, status_code=status.HTTP_201_CREATED)
 def create_scene(project_id: int, payload: SceneCreate, db: Session = Depends(get_db)) -> Scene:
     _ensure_project(db, project_id)
