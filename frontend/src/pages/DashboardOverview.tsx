@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus } from "lucide-react";
+import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, Sparkles } from "lucide-react";
 import { api } from "../api/client";
 import type {
   BulkImageJob,
@@ -14,6 +14,8 @@ interface DashboardOverviewProps {
   stats: DashboardStats | null;
   projects: Project[];
   selectedProjectId: number | null;
+  onSelectProject: (id: number) => void;
+  onRefresh: () => Promise<void>;
   onOpenProject: (id: number) => void;
   onOpenSceneFolder: (id: number) => void;
   onNewProject: () => void;
@@ -31,6 +33,8 @@ interface AgentView {
 export function DashboardOverview({
   projects,
   selectedProjectId,
+  onSelectProject,
+  onRefresh,
   onOpenProject,
   onOpenSceneFolder,
   onNewProject,
@@ -38,6 +42,12 @@ export function DashboardOverview({
   const [orchJob, setOrchJob] = useState<OrchestrationJob | null>(null);
   const [imageJob, setImageJob] = useState<BulkImageJob | null>(null);
   const [videoJob, setVideoJob] = useState<BulkVideoJob | null>(null);
+  const [showAutoPanel, setShowAutoPanel] = useState(false);
+  const [autoTopic, setAutoTopic] = useState("TunTunToli: ईमानदार चिड़िया और जादुई सुनहरा फल");
+  const [autoFlowUrl, setAutoFlowUrl] = useState("");
+  const [autoRunImages, setAutoRunImages] = useState(true);
+  const [autoStarting, setAutoStarting] = useState(false);
+  const [autoMessage, setAutoMessage] = useState("");
 
   const activeProject =
     projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
@@ -206,6 +216,50 @@ export function DashboardOverview({
   const generatedVideos = videoJob?.scenes ?? [];
   const projectDisplayTitle = activeProject?.title || "No Active Project";
 
+  async function handleAutoStart() {
+    if (!autoTopic.trim()) return;
+    setAutoStarting(true);
+    setAutoMessage("Running Agents 1–6 (Research, Script, Scenes, Prompts, QC)...");
+    try {
+      const orch = await api.runOrchestration({
+        topic: autoTopic.trim(),
+        language: "hi",
+        platform_target: "youtube_shorts",
+        target_duration_seconds: 45,
+      });
+      onSelectProject(orch.project_id);
+      await onRefresh();
+      setOrchJob(orch);
+
+      if (autoRunImages) {
+        setAutoMessage("Starting Agent 4 (Meta AI Bulk Image Generation)...");
+        const imgJob = await api.startBulkImageGeneration({
+          project_id: orch.project_id,
+          story_title: autoTopic.trim(),
+          max_retries: 1,
+          timeout_seconds: 60,
+        });
+        setImageJob(imgJob);
+      }
+
+      if (autoFlowUrl.trim()) {
+        setAutoMessage(
+          autoRunImages
+            ? "Agents 1–6 & Meta AI started! Once images finish, click Generate Videos in Storyboard."
+            : "Agents 1–6 done! Starting Agent 5..."
+        );
+      } else {
+        setAutoMessage("Auto pipeline started! Watch live progress below.");
+      }
+      setShowAutoPanel(false);
+      await loadAgentStatus();
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to auto-start pipeline");
+    } finally {
+      setAutoStarting(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
@@ -219,14 +273,99 @@ export function DashboardOverview({
               : "Create a project to start the 7-Agent pipeline"}
           </p>
         </div>
-        <button
-          onClick={onNewProject}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#6B8E23] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#5A781D]"
-        >
-          <Plus className="h-4 w-4" />
-          New Video Project
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => setShowAutoPanel((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#FACC15] bg-[#FEF9C3] px-4 py-2.5 text-sm font-semibold text-[#5C4800] shadow-sm transition hover:bg-[#FDE047]"
+          >
+            <Sparkles className="h-4 w-4" />
+            Auto Start Full Studio
+          </button>
+          <button
+            onClick={onNewProject}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#6B8E23] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#5A781D]"
+          >
+            <Plus className="h-4 w-4" />
+            New Video Project
+          </button>
+        </div>
       </div>
+
+      {autoMessage && (
+        <div className="rounded-xl border border-[#B6CE8A] bg-[#EDF4DF] px-4 py-2.5 text-xs font-medium text-[#3B4E1C]">
+          {autoMessage}
+        </div>
+      )}
+
+      {showAutoPanel && (
+        <section className="space-y-3 rounded-2xl border border-[#FACC15] bg-[#FEFCE8] p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#2C351B]">
+              One-Click Full Studio Auto Start
+            </h2>
+            <button
+              onClick={() => setShowAutoPanel(false)}
+              className="text-xs font-medium text-[#66734B] hover:text-[#2C351B]"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4A5E27]">
+                Story Topic / Title
+              </label>
+              <input
+                type="text"
+                value={autoTopic}
+                onChange={(e) => setAutoTopic(e.target.value)}
+                placeholder="Enter story topic..."
+                className="w-full rounded-xl border border-[#CED9B8] bg-white px-3 py-2 text-sm text-[#2C351B] focus:border-[#6B8E23] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4A5E27]">
+                Google Flow Project URL (Optional)
+              </label>
+              <input
+                type="text"
+                value={autoFlowUrl}
+                onChange={(e) => setAutoFlowUrl(e.target.value)}
+                placeholder="https://flow.google.com/project/..."
+                className="w-full rounded-xl border border-[#CED9B8] bg-white px-3 py-2 text-sm text-[#2C351B] focus:border-[#6B8E23] focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#3B4E1C]">
+              <input
+                type="checkbox"
+                checked={autoRunImages}
+                onChange={(e) => setAutoRunImages(e.target.checked)}
+                className="h-4 w-4 rounded border-[#6B8E23] text-[#6B8E23]"
+              />
+              Automatically start Meta AI Image Generation (Agent 4)
+            </label>
+            <button
+              onClick={handleAutoStart}
+              disabled={autoStarting || !autoTopic.trim()}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#6B8E23] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#5A781D] disabled:opacity-50"
+            >
+              {autoStarting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Starting...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Start Full Pipeline Now
+                </>
+              )}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Side-by-Side: Agents 1-7 Progress + Scrollable Generated Scenes Folder */}
       <div className="grid gap-6 lg:grid-cols-12">

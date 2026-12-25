@@ -80,6 +80,8 @@ export function App() {
             stats={stats}
             projects={projects}
             selectedProjectId={selectedProjectId}
+            onSelectProject={(id) => setSelectedProjectId(id)}
+            onRefresh={refreshAll}
             onOpenProject={(id) => {
               setSelectedProjectId(id);
               setActiveNav("project");

@@ -259,6 +259,7 @@ export const api = {
   startBulkVideoGeneration: (payload: {
     project_id?: number;
     story_title?: string;
+    flow_project_url?: string;
     timeout_seconds?: number;
   }) =>
     request<BulkVideoJob>("/api/videos/bulk/start", {
