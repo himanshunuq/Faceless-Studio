@@ -414,10 +414,28 @@ class MasterOrchestrator:
                     "attempts": 1,
                     "error": "",
                 }
-                if qc_report.qc_status == "PASS":
+                fallback_stages = [
+                    f"{name}: {statuses[name].get('source', 'fallback')}"
+                    for name in ("research", "script", "storyboard", "image_prompts", "animation_prompts")
+                    if str(statuses.get(name, {}).get("source", "")).lower().startswith("fallback")
+                ]
+
+                if qc_report.qc_status == "PASS" and not (auto_start_images and fallback_stages):
                     job.status = "completed"
                     job.current_stage = "done"
                     project.status = "waiting_for_external_asset"
+                    if fallback_stages:
+                        job.error_message = (
+                            "Warning — LLM fallback used in: " + "; ".join(s[:140] for s in fallback_stages)
+                        )
+                elif auto_start_images and fallback_stages:
+                    job.status = "failed"
+                    job.current_stage = "quality_control"
+                    job.error_message = (
+                        "Blocked auto Meta AI image generation because AI stages fell back to templates: "
+                        + "; ".join(s[:160] for s in fallback_stages)
+                    )
+                    project.status = "in_progress"
                 else:
                     job.status = "qc_failed"
                     job.current_stage = "quality_control"
@@ -426,7 +444,7 @@ class MasterOrchestrator:
 
                 _save_progress()
 
-                if job.status == "completed" and auto_start_images:
+                if job.status == "completed" and auto_start_images and not fallback_stages:
                     from sqlalchemy.orm import sessionmaker
                     from app.schemas import BulkImageStartRequest
                     from app.services.image_generation.image_generation_manager import bulk_image_manager

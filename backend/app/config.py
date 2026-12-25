@@ -1,5 +1,24 @@
 from pathlib import Path
+from dotenv import dotenv_values
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_PLACEHOLDER_API_KEYS = frozenset(
+    {
+        "agy-byom-local",
+        "your_key_here",
+        "your-api-key",
+        "your_gemini_api_key",
+        "changeme",
+        "placeholder",
+        "demo",
+        "test",
+    }
+)
+
+
+def _is_placeholder_key(value: str) -> bool:
+    v = (value or "").strip().lower()
+    return not v or v in _PLACEHOLDER_API_KEYS
 
 
 class Settings(BaseSettings):
@@ -43,6 +62,17 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    def model_post_init(self, __context: object) -> None:
+        if _is_placeholder_key(self.gemini_api_key):
+            env_path = Path(self.model_config.get("env_file") or ".env")
+            if env_path.is_file():
+                dot_vals = dotenv_values(env_path)
+                candidate = str(dot_vals.get("GEMINI_API_KEY") or "").strip()
+                if not _is_placeholder_key(candidate):
+                    object.__setattr__(self, "gemini_api_key", candidate)
+            if _is_placeholder_key(self.gemini_api_key):
+                object.__setattr__(self, "gemini_api_key", "")
 
     @property
     def cors_origin_list(self) -> list[str]:

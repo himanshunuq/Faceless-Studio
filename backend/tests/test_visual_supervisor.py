@@ -171,3 +171,32 @@ def test_supervisor_api_endpoints_are_credit_safe() -> None:
     assert r2.status_code == 200
     assert r2.json()["failure_class"] == "PROVIDER_TEMPORARY_FAILURE"
     assert r2.json()["requires_user_approval"] is True
+
+
+def test_placeholder_gemini_key_and_neutral_fallbacks() -> None:
+    from app.config import _is_placeholder_key
+    from app.services.agents import _DEFAULT_PHASE_ANIMATIONS
+    from app.services.providers.text_providers import (
+        fallback_story_script_payload,
+        fallback_structured_storyboard,
+    )
+
+    assert _is_placeholder_key("agy-byom-local") is True
+    assert _is_placeholder_key("") is True
+    assert _is_placeholder_key("AQ.real_key_example_123456") is False
+
+    payload = fallback_story_script_payload(
+        "How Mobile Charging Works",
+        "How does mobile charging actually work?",
+        "Step-by-step tech explainer",
+        "hi",
+        target_duration_seconds=60,
+    )
+    assert "लालच और जल्दबाज़ी" not in str(payload)
+    handoff = payload.get("handoff") or payload
+    scenes = fallback_structured_storyboard(handoff, "3D animated style")
+    joined = " ".join(s.get("foreground_background", "") for s in scenes)
+    assert "sunlit forest canopy" not in joined
+    anim_text = " ".join(str(v) for v in _DEFAULT_PHASE_ANIMATIONS.values())
+    assert "Sticky melted fruit" not in anim_text
+    assert "antagonist's feathers" not in anim_text
