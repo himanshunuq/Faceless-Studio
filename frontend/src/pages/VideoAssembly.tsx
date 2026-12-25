@@ -247,6 +247,17 @@ export function VideoAssembly({
             Export Job #{lastJob.id}: {lastJob.status.toUpperCase()}
           </div>
           {lastJob.error_message && <p className="mt-1">{lastJob.error_message}</p>}
+          {lastJob.openshot_project_path && (
+            <div className="mt-2">
+              <a
+                href={lastJob.openshot_project_path}
+                download
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B8E23] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#5A781D]"
+              >
+                Download OpenShot Project (.osp)
+              </a>
+            </div>
+          )}
           {lastJob.output_file_path && (
             <video src={lastJob.output_file_path} controls className="mt-3 max-h-80 rounded-xl" />
           )}

@@ -131,6 +131,7 @@ class ExportJob(Base):
     bgm_volume: Mapped[str] = mapped_column(String(10), default="0.18", nullable=False)
     output_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     subtitle_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    openshot_project_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     ffmpeg_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
     verified_duration_seconds: Mapped[float] = mapped_column(Integer, default=0, nullable=False)
     verified_resolution: Mapped[str] = mapped_column(String(30), default="", nullable=False)

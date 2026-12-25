@@ -4,9 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Asset, ExportJob, Project, Scene
+from app.models import Asset, BulkVideoJob, ExportJob, Project, Scene
 from app.schemas import ExportJobRead, ExportRequest, FfmpegStatusResponse
-from app.services.ffmpeg_assembler import assemble_project_video, build_srt_content, check_ffmpeg
+from app.services.ffmpeg_assembler import build_srt_content, check_ffmpeg
+from app.services.openshot_assembler import check_openshot, export_with_openshot
 
 router = APIRouter(prefix="/api/exports", tags=["phase4-exports"])
 
@@ -19,6 +20,17 @@ def get_ffmpeg_status() -> FfmpegStatusResponse:
         binary_path=binary_path,
         install_hint="Install FFmpeg on macOS with: brew install ffmpeg" if not installed else "FFmpeg is ready.",
     )
+
+
+@router.get("/openshot-status")
+def get_openshot_status() -> dict[str, object]:
+    installed, detail = check_openshot()
+    return {
+        "installed": installed,
+        "detail": detail,
+        "osp_project_export": True,
+        "repo": "https://github.com/OpenShot/openshot-qt.git",
+    }
 
 
 @router.get("", response_model=list[ExportJobRead])
@@ -61,11 +73,18 @@ def render_project_video(
         raise HTTPException(status_code=400, detail="Project has no scenes to assemble.")
 
     assets = list(db.scalars(select(Asset).where(Asset.project_id == project_id)).all())
+    latest_video_job = db.scalars(
+        select(BulkVideoJob)
+        .where(BulkVideoJob.project_id == project_id)
+        .order_by(BulkVideoJob.created_at.desc())
+    ).first()
 
-    job_status, out_path, srt_path, cmd_str, err_msg, probe_meta = assemble_project_video(
+    job_status, out_path, srt_path, osp_path, cmd_str, err_msg, probe_meta = export_with_openshot(
         project_id=project_id,
+        project_title=project.title,
         scenes=scenes,
         assets=assets,
+        bulk_video_job=latest_video_job,
         resolution=payload.resolution,
         fps=payload.fps,
         include_subtitles=payload.include_subtitles,
@@ -82,6 +101,7 @@ def render_project_video(
         bgm_volume=str(payload.bgm_volume),
         output_file_path=out_path,
         subtitle_file_path=srt_path,
+        openshot_project_path=osp_path,
         ffmpeg_command=cmd_str,
         verified_duration_seconds=probe_meta.get("verified_duration_seconds", 0.0),
         verified_resolution=probe_meta.get("verified_resolution", ""),

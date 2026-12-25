@@ -548,6 +548,7 @@ class ExportJobRead(BaseModel):
     bgm_volume: str
     output_file_path: str
     subtitle_file_path: str
+    openshot_project_path: str = ""
     ffmpeg_command: str
     verified_duration_seconds: float = 0.0
     verified_resolution: str = ""

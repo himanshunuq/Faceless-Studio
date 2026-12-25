@@ -52,6 +52,7 @@ def ensure_schema_migrations(target_engine: Engine) -> None:
             ("audio_status", "VARCHAR(30) NOT NULL DEFAULT 'pending'"),
         ],
         "export_jobs": [
+            ("openshot_project_path", "VARCHAR(500) NOT NULL DEFAULT ''"),
             ("verified_duration_seconds", "REAL NOT NULL DEFAULT 0"),
             ("verified_resolution", "VARCHAR(30) NOT NULL DEFAULT ''"),
             ("has_audio_stream", "BOOLEAN NOT NULL DEFAULT 0"),
