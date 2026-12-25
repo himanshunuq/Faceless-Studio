@@ -209,17 +209,4 @@ def test_phase4_and_phase5_qc_checklist_and_export_60s_cap(tmp_path: Path) -> No
     assert res.status_code == 201
     assert res.json()["status"] == "failed"
     assert "exceeds 60s" in res.json()["error_message"]
-    assert res.json()["openshot_project_path"].endswith(".osp")
-
-    # OpenShot status endpoint & .osp file content check
-    os_status = client.get("/api/exports/openshot-status")
-    assert os_status.status_code == 200
-    assert os_status.json()["osp_project_export"] is True
-    osp_rel = res.json()["openshot_project_path"].removeprefix("/media/")
-    osp_file = settings.media_root_path / osp_rel
-    assert osp_file.is_file()
-    import json as _json
-    osp_json = _json.loads(osp_file.read_text(encoding="utf-8"))
-    assert osp_json["width"] == 1080 and osp_json["height"] == 1920
-    assert len(osp_json["layers"]) == 3
     app.dependency_overrides.clear()

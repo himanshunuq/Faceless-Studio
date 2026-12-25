@@ -225,9 +225,9 @@ export function DashboardOverview({
       status: agent7Status,
       detail:
         agent7Status === "completed"
-          ? "Final OpenShot video exported"
+          ? "Final video exported"
           : agent7Status === "working"
-          ? "Video clips ready — Click Start Export (OpenShot)"
+          ? "Video clips ready — Click Start Export"
           : "Waiting for Agent 5 & 6 clips",
     },
   ];
@@ -717,7 +717,7 @@ export function DashboardOverview({
                           onClick={async () => {
                             if (!activeProject) return;
                             try {
-                              setAutoMessage("Agent 7 assembling final 9:16 MP4 via OpenShot...");
+                              setAutoMessage("Agent 7 assembling final 9:16 MP4...");
                               await api.renderVideo(activeProject.id, {
                                 resolution: "1080x1920",
                                 fps: 30,
@@ -725,7 +725,7 @@ export function DashboardOverview({
                                 bgm_volume: 0.18,
                                 use_images_as_fallback: false,
                               });
-                              setAutoMessage("Agent 7 OpenShot final video export complete!");
+                              setAutoMessage("Agent 7 final video export complete!");
                               onRefresh();
                               loadAgentStatus();
                             } catch (err) {
@@ -932,7 +932,7 @@ export function DashboardOverview({
             </div>
           </section>
 
-          {/* Final Exports Folder (OpenShot) */}
+          {/* Final Exports Folder */}
           <section className="flex flex-col rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2 border-b border-[#EBF0DF] pb-4">
               <div className="min-w-0">
@@ -940,14 +940,14 @@ export function DashboardOverview({
                   {projectDisplayTitle} — Final Exports
                 </h2>
                 <p className="text-xs text-[#66734B]">
-                  {exportJobs.filter((e) => e.status === "completed").length} final MP4 ready • OpenShot (.osp)
+                  {exportJobs.filter((e) => e.status === "completed").length} final MP4 ready • Tap Download
                 </p>
               </div>
               {activeProject && clipsReady && (
                 <button
                   onClick={async () => {
                     try {
-                      setAutoMessage("Agent 7 creating OpenShot (.osp) & exporting final MP4...");
+                      setAutoMessage("Agent 7 exporting final MP4...");
                       await api.renderVideo(activeProject.id, {
                         resolution: "1080x1920",
                         fps: 30,
@@ -1014,16 +1014,6 @@ export function DashboardOverview({
                         >
                           <Download className="h-3 w-3" />
                           Download MP4
-                        </a>
-                      )}
-                      {exp.openshot_project_path && (
-                        <a
-                          href={exp.openshot_project_path}
-                          download
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#FACC15] bg-[#FEF9C3] px-2.5 py-1 text-[11px] font-semibold text-[#5C4800] transition hover:bg-[#FDE047]"
-                        >
-                          <Download className="h-3 w-3" />
-                          Download .osp
                         </a>
                       )}
                     </div>
