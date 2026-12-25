@@ -23,7 +23,9 @@ class Settings(BaseSettings):
     gemini_max_retries: int = 2
     groq_api_key: str = ""
 
-    tts_provider: str = "none"
+    tts_provider: str = "piper"  # piper | indic_parler
+    tts_voice: str = "hi_IN-rohan-medium"
+    tts_model_path: str = ""
     elevenlabs_api_key: str = ""
 
     # Phase 6: Future Official Publishing OAuth2 credentials

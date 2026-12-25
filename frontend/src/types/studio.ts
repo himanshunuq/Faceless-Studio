@@ -23,6 +23,9 @@ export interface Project {
   language: string;
   platform_target: string;
   status: ProjectStatus;
+  hook_line?: string;
+  seekh?: string;
+  target_duration_seconds?: number;
   script_text: string;
   script_approved: boolean;
   seo_title: string;
@@ -43,8 +46,15 @@ export interface Scene {
   project_id: number;
   order_index: number;
   story_phase: StoryPhase;
+  phase?: string;
   title: string;
   narration_text: string;
+  dialogue_hindi?: string;
+  speaker?: string;
+  emotion?: string;
+  sound_effect?: string;
+  audio_path?: string;
+  audio_status?: string;
   dialogues_json: string;
   visual_description: string;
   character_description: string;
@@ -94,6 +104,9 @@ export interface DashboardStats {
 export interface TopicIdea {
   title: string;
   hook_question: string;
+  hook_line?: string;
+  seekh?: string;
+  title_draft?: string;
   angle: string;
   suggested_phases: StoryPhase[];
 }
@@ -163,16 +176,27 @@ export interface QcCategoryScore {
 
 export interface QcCorrectionRecommendation {
   scene_index: number | null;
+  target_agent?: string;
   problem: string;
   reason: string;
   suggested_correction: string;
   regeneration_recommended: boolean;
 }
 
+export interface QcChecklistItem {
+  key: string;
+  label: string;
+  passed: boolean;
+  reason: string;
+  failed_scenes: number[];
+  target_agent: string;
+}
+
 export interface FinalQcReport {
   qc_status: "PASS" | "FAIL";
   overall_score: number;
   category_scores: QcCategoryScore[];
+  checklist?: QcChecklistItem[];
   critical_errors: string[];
   warnings: string[];
   correction_recommendations: QcCorrectionRecommendation[];
@@ -296,6 +320,38 @@ export interface VideoRetryApprovalChallenge {
   scene_number: number;
   operation: string;
   expires_at: string;
+}
+
+export interface BulkAudioSceneStatus {
+  scene_id: number | null;
+  scene_number: number;
+  title: string;
+  dialogue_hindi: string;
+  speaker: string;
+  scene_duration_seconds: number;
+  audio_duration_seconds: number;
+  status: "pending" | "generating" | "completed" | "failed" | "qc_failed";
+  audio_path: string;
+  error_message: string;
+  updated_at: string;
+}
+
+export interface BulkAudioJob {
+  job_id: string;
+  project_id: number | null;
+  story_title: string;
+  story_slug: string;
+  provider: string;
+  status: string;
+  total_scenes: number;
+  completed_scenes: number;
+  failed_scenes: number;
+  pending_scenes: number;
+  current_scene_number: number | null;
+  error_message: string;
+  scenes: BulkAudioSceneStatus[];
+  created_at: string;
+  updated_at: string;
 }
 
 

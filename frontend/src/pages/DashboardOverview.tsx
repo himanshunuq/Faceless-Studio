@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  BulkAudioJob,
   BulkImageJob,
   BulkVideoJob,
   DashboardStats,
@@ -43,6 +44,7 @@ export function DashboardOverview({
   const [orchJob, setOrchJob] = useState<OrchestrationJob | null>(null);
   const [imageJob, setImageJob] = useState<BulkImageJob | null>(null);
   const [videoJob, setVideoJob] = useState<BulkVideoJob | null>(null);
+  const [audioJob, setAudioJob] = useState<BulkAudioJob | null>(null);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
@@ -54,16 +56,20 @@ export function DashboardOverview({
   const [topicQueue, setTopicQueue] = useState<TopicIdea[]>([]);
   const [topicIndex, setTopicIndex] = useState(0);
   const [autoMessage, setAutoMessage] = useState("");
+  const [pausedAgents, setPausedAgents] = useState<Record<number, boolean>>({});
 
   const activeProject =
     projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
 
   const loadAgentStatus = useCallback(async () => {
     try {
-      const [allOrch, imgJobs, vidJobs] = await Promise.all([
+      const [allOrch, imgJobs, vidJobs, audJob] = await Promise.all([
         api.listOrchestrationJobs(),
         activeProject ? api.listBulkImageJobs(activeProject.id) : Promise.resolve([]),
         activeProject ? api.listBulkVideoJobs(activeProject.id) : Promise.resolve([]),
+        activeProject
+          ? api.getLatestProjectAudio(activeProject.id).catch(() => null)
+          : Promise.resolve(null),
       ]);
       const matchingOrch = activeProject
         ? allOrch.find((j) => j.project_id === activeProject.id) ?? allOrch[0] ?? null
@@ -71,6 +77,7 @@ export function DashboardOverview({
       setOrchJob(matchingOrch);
       setImageJob(imgJobs[0] ?? null);
       setVideoJob(vidJobs[0] ?? null);
+      setAudioJob(audJob);
     } catch {
       // Keep dashboard clean on transient errors
     }
@@ -126,11 +133,15 @@ export function DashboardOverview({
       ? "error"
       : "pending";
 
+  const audioReady = audioJob?.status === "completed";
+
   const agent7Status: AgentStepStatus =
     activeProject?.status === "exported"
       ? "completed"
-      : agent6Status === "completed"
+      : agent6Status === "completed" && audioReady
       ? "working"
+      : agent6Status === "completed" && !audioReady
+      ? "error"
       : "pending";
 
   const agents: AgentView[] = [
@@ -209,8 +220,10 @@ export function DashboardOverview({
       detail:
         agent7Status === "completed"
           ? "Final video exported"
+          : agent6Status === "completed" && !audioReady
+          ? "Action Needed: Hindi audio banao"
           : agent7Status === "working"
-          ? "Ready for final assembly..."
+          ? "Audio & QC ready — Click Start Export"
           : "Waiting for Agent 5 & 6",
     },
   ];
@@ -221,6 +234,39 @@ export function DashboardOverview({
   const generatedScenes = imageJob?.scenes ?? [];
   const generatedVideos = videoJob?.scenes ?? [];
   const projectDisplayTitle = activeProject?.title || "No Active Project";
+
+  async function handlePauseAgent(agentNumber: number) {
+    try {
+      if (agentNumber === 4 && imageJob && imageJob.status === "running") {
+        await api.pauseBulkImageJob(imageJob.job_id);
+        setAutoMessage("Agent 4 (Image Generation) paused.");
+      } else if (agentNumber === 5 && videoJob && videoJob.status === "running") {
+        await api.pauseBulkVideoJob(videoJob.job_id);
+        setAutoMessage("Agent 5 (Video Generation) paused.");
+      } else if (agentNumber === 7 && audioJob && audioJob.status === "running") {
+        await api.pauseBulkAudioJob(audioJob.job_id);
+        setAutoMessage("Agent 7 (Hindi Audio) paused.");
+      } else if ([1, 2, 3, 6].includes(agentNumber) && orchJob && orchJob.status === "running") {
+        await api.pauseOrchestration(orchJob.job_id);
+        setAutoMessage(`Agent ${agentNumber} paused.`);
+      } else {
+        setPausedAgents((prev) => ({
+          ...prev,
+          [agentNumber]: !prev[agentNumber],
+        }));
+        setAutoMessage(
+          pausedAgents[agentNumber]
+            ? `Agent ${agentNumber} resumed.`
+            : `Agent ${agentNumber} paused.`
+        );
+      }
+      await loadAgentStatus();
+    } catch (err) {
+      setAutoMessage(
+        err instanceof Error ? err.message : `Failed to pause Agent ${agentNumber}`
+      );
+    }
+  }
 
   const currentIdea = topicQueue[topicIndex] ?? null;
 
@@ -619,6 +665,28 @@ export function DashboardOverview({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      onClick={() => handlePauseAgent(agent.number)}
+                      title={`Pause Agent ${agent.number}`}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                        pausedAgents[agent.number] ||
+                        (agent.number === 4 && imageJob?.status === "paused") ||
+                        (agent.number === 5 && videoJob?.status === "paused") ||
+                        (agent.number === 7 && audioJob?.status === "paused") ||
+                        ([1, 2, 3, 6].includes(agent.number) && orchJob?.status === "paused")
+                          ? "border-[#FACC15] bg-[#FEF9C3] text-[#5C4800]"
+                          : "border-[#DCE5C8] bg-white text-[#4A5E27] hover:bg-[#F3F6EC]"
+                      }`}
+                    >
+                      <Pause className="h-3 w-3" />
+                      {pausedAgents[agent.number] ||
+                      (agent.number === 4 && imageJob?.status === "paused") ||
+                      (agent.number === 5 && videoJob?.status === "paused") ||
+                      (agent.number === 7 && audioJob?.status === "paused") ||
+                      ([1, 2, 3, 6].includes(agent.number) && orchJob?.status === "paused")
+                        ? "Paused"
+                        : "Pause"}
+                    </button>
                     {agent.number === 4 &&
                       orchJob?.status === "completed" &&
                       (!imageJob || ["failed", "paused", "cancelled"].includes(imageJob.status)) && (
@@ -637,6 +705,36 @@ export function DashboardOverview({
                           className="rounded-lg bg-[#EAB308] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#CA8A04]"
                         >
                           Start Videos
+                        </button>
+                      )}
+                    {agent.number === 7 &&
+                      agent6Status === "completed" &&
+                      audioReady &&
+                      activeProject?.status !== "exported" && (
+                        <button
+                          onClick={async () => {
+                            if (!activeProject) return;
+                            try {
+                              setAutoMessage("Agent 7 assembling final 9:16 MP4 with Hindi audio...");
+                              await api.renderVideo(activeProject.id, {
+                                resolution: "1080x1920",
+                                fps: 30,
+                                include_subtitles: true,
+                                bgm_volume: 0.18,
+                                use_images_as_fallback: false,
+                              });
+                              setAutoMessage("Agent 7 final video export complete!");
+                              onRefresh();
+                              loadAgentStatus();
+                            } catch (err) {
+                              setAutoMessage(
+                                err instanceof Error ? err.message : "Export failed"
+                              );
+                            }
+                          }}
+                          className="rounded-lg bg-[#6B8E23] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#5A781D]"
+                        >
+                          Start Export
                         </button>
                       )}
                     <span

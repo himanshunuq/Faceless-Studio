@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shlex
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ def build_srt_content(scenes: list[Scene]) -> str:
     idx = 1
     for scene in scenes:
         dur = max(1.0, float(scene.duration_seconds))
-        text = scene.narration_text.strip()
+        text = (scene.dialogue_hindi or scene.narration_text or "").strip()
         if text:
             start_ts = _format_srt_time(cursor)
             end_ts = _format_srt_time(cursor + dur)
@@ -38,6 +39,46 @@ def build_srt_content(scenes: list[Scene]) -> str:
             idx += 1
         cursor += dur
     return "\n".join(blocks)
+
+
+def probe_exported_video(video_path: Path) -> tuple[float, str, bool]:
+    """Use ffprobe to verify real duration, resolution, and audio stream presence."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin or not video_path.is_file():
+        return 0.0, "", False
+    proc = subprocess.run(
+        [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,width,height",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return 0.0, "", False
+    try:
+        info = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return 0.0, "", False
+    dur = float((info.get("format") or {}).get("duration") or 0.0)
+    streams = info.get("streams") or []
+    res = ""
+    has_audio = False
+    for st in streams:
+        if st.get("codec_type") == "video" and st.get("width") and st.get("height"):
+            res = f"{st['width']}x{st['height']}"
+        elif st.get("codec_type") == "audio":
+            has_audio = True
+    return round(dur, 2), res, has_audio
 
 
 def _resolve_media_disk_path(relative_url_path: str) -> Path | None:
@@ -66,20 +107,33 @@ def assemble_project_video(
     include_subtitles: bool,
     bgm_volume: float,
     use_images_as_fallback: bool,
-) -> tuple[str, str, str, str, str]:
+) -> tuple[str, str, str, str, str, dict]:
     """
-    Build SRT + FFmpeg command and run FFmpeg if installed.
-    Returns (status, output_rel_path, subtitle_rel_path, ffmpeg_cmd_str, error_message).
+    Build SRT + FFmpeg command, enforce 60s hard cap, sync per-scene Hindi audio + ducked BGM,
+    run FFmpeg, and verify output via ffprobe.
+    Returns (status, output_rel_path, subtitle_rel_path, ffmpeg_cmd_str, error_message, probe_meta).
     """
     export_dir = settings.media_root_path / f"project_{project_id}" / "exports"
     export_dir.mkdir(parents=True, exist_ok=True)
     job_tag = uuid.uuid4().hex[:8]
+    probe_meta: dict = {"verified_duration_seconds": 0.0, "verified_resolution": "", "has_audio_stream": False}
 
     # 1. Always write SRT subtitles
     srt_name = f"subtitles_{job_tag}.srt"
     srt_disk = export_dir / srt_name
     srt_disk.write_text(build_srt_content(scenes), encoding="utf-8")
     srt_rel = f"/media/project_{project_id}/exports/{srt_name}"
+
+    total_duration = sum(max(1, int(sc.duration_seconds)) for sc in scenes)
+    if total_duration > 60:
+        return (
+            "failed",
+            "",
+            srt_rel,
+            "",
+            f"Total duration {total_duration}s exceeds 60s YouTube Shorts hard maximum. Export blocked.",
+            probe_meta,
+        )
 
     # 2. Gather visual inputs in scene order
     visual_inputs: list[tuple[Path, float, bool]] = []  # (path, duration, is_image)
@@ -107,6 +161,7 @@ def assemble_project_video(
             srt_rel,
             "",
             f"Missing video clips (or fallback images) for scene(s): {missing_scenes}",
+            probe_meta,
         )
 
     width, height = _parse_resolution(resolution)
@@ -143,33 +198,61 @@ def assemble_project_video(
     else:
         video_map = "[vbase]"
 
-    # Audio: project voiceover or first scene voiceover + optional BGM
+    # Audio: prefer per-scene Hindi audio synced to each scene duration; fallback to project voiceover
+    per_scene_audio: list[tuple[Path, float]] = []
+    for sc in scenes:
+        sc_audio = _resolve_media_disk_path(sc.audio_path) if getattr(sc, "audio_path", "") else None
+        if not sc_audio:
+            vo_sc = next((a for a in assets if a.scene_id == sc.id and a.asset_type == "voiceover"), None)
+            if vo_sc:
+                sc_audio = _resolve_media_disk_path(vo_sc.file_path)
+        if sc_audio:
+            per_scene_audio.append((sc_audio, float(sc.duration_seconds)))
+
     vo_assets = [a for a in assets if a.asset_type == "voiceover"]
     bgm_asset = next((a for a in assets if a.asset_type == "music"), None)
     audio_idx = n_vis
-    audio_labels: list[str] = []
+    has_vo = False
+    has_bgm = False
 
-    if vo_assets:
+    if len(per_scene_audio) == len(scenes) and per_scene_audio:
+        a_concat_labels: list[str] = []
+        for idx, (apath, dur) in enumerate(per_scene_audio):
+            cmd.extend(["-i", str(apath)])
+            filter_parts.append(
+                f"[{audio_idx}:a]aresample=44100,apad=whole_dur={dur},atrim=0:{dur}[sa{idx}]"
+            )
+            a_concat_labels.append(f"[sa{idx}]")
+            audio_idx += 1
+        filter_parts.append("".join(a_concat_labels) + f"concat=n={len(per_scene_audio)}:v=0:a=1[vo]")
+        has_vo = True
+    elif vo_assets:
         vo_path = _resolve_media_disk_path(vo_assets[0].file_path)
         if vo_path:
             cmd.extend(["-i", str(vo_path)])
             filter_parts.append(f"[{audio_idx}:a]aresample=44100[vo]")
-            audio_labels.append("[vo]")
             audio_idx += 1
+            has_vo = True
 
     if bgm_asset:
         bgm_path = _resolve_media_disk_path(bgm_asset.file_path)
         if bgm_path:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
-            filter_parts.append(f"[{audio_idx}:a]volume={bgm_volume},aresample=44100[bgm]")
-            audio_labels.append("[bgm]")
+            safe_bgm = min(0.25, max(0.0, float(bgm_volume)))
+            filter_parts.append(f"[{audio_idx}:a]volume={safe_bgm},aresample=44100[bgm]")
             audio_idx += 1
+            has_bgm = True
 
-    if len(audio_labels) == 2:
-        filter_parts.append(f"{audio_labels[0]}{audio_labels[1]}amix=inputs=2:duration=first:dropout_transition=2[aout]")
+    if has_vo and has_bgm:
+        # Duck BGM underneath Hindi dialogue using sidechaincompress + amix
+        filter_parts.append("[vo]asplit=2[vo_main][vo_sc]")
+        filter_parts.append("[bgm][vo_sc]sidechaincompress=threshold=0.02:ratio=6:attack=50:release=300[bgm_ducked]")
+        filter_parts.append("[vo_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2[aout]")
         audio_map = "[aout]"
-    elif len(audio_labels) == 1:
-        audio_map = audio_labels[0]
+    elif has_vo:
+        audio_map = "[vo]"
+    elif has_bgm:
+        audio_map = "[bgm]"
     else:
         audio_map = ""
 
@@ -188,6 +271,7 @@ def assemble_project_video(
             srt_rel,
             cmd_str,
             "FFmpeg binary not found on PATH. Install with `brew install ffmpeg` to render MP4.",
+            probe_meta,
         )
 
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -198,6 +282,13 @@ def assemble_project_video(
             srt_rel,
             cmd_str,
             f"FFmpeg failed (exit {proc.returncode}): {proc.stderr[-500:]}",
+            probe_meta,
         )
 
-    return ("completed", out_rel, srt_rel, cmd_str, "")
+    v_dur, v_res, has_aud = probe_exported_video(out_disk)
+    probe_meta = {
+        "verified_duration_seconds": v_dur,
+        "verified_resolution": v_res,
+        "has_audio_stream": has_aud,
+    }
+    return ("completed", out_rel, srt_rel, cmd_str, "", probe_meta)

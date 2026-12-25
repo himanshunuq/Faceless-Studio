@@ -253,7 +253,7 @@ class GoogleFlowClient:
                 raise FlowPreSubmitError("Google Flow login required. Please sign in to the automation browser profile.")
 
     async def _configure_low_credit_settings(self, page) -> None:
-        """Select Video + Frames + 9:16 + 360p + x1 inside the Settings popover and verify Video mode."""
+        """Select Video + Frames + 9:16 + 360p + 6 Sec + x1 inside the Settings popover and verify Video mode."""
         trigger = page.locator("button[aria-label='Settings trigger']").first
         if await trigger.count() == 0:
             raise FlowPreSubmitError("Google Flow Settings trigger not found; cannot verify Video mode.")
@@ -266,6 +266,41 @@ class GoogleFlowClient:
             if await opt.count() > 0 and await opt.is_visible():
                 await opt.click()
                 await asyncio.sleep(0.25)
+
+        # Set Length slider to 6 Sec (instead of default 8 Sec)
+        slider = overlay.locator("input[type='range'], [role='slider']").first
+        if await slider.count() > 0 and await slider.is_visible():
+            try:
+                cur_text = ((await overlay.inner_text()) or "").lower()
+                if "6 sec" not in cur_text:
+                    # Try direct range value update first, then arrow-key fallback
+                    await slider.evaluate(
+                        """(el) => {
+                            if (el.tagName === 'INPUT') {
+                                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                                setter.call(el, '6');
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                        }"""
+                    )
+                    await asyncio.sleep(0.25)
+                    cur_text = ((await overlay.inner_text()) or "").lower()
+                    if "6 sec" not in cur_text:
+                        await slider.focus()
+                        for _ in range(10):
+                            cur_text = ((await overlay.inner_text()) or "").lower()
+                            if "6 sec" in cur_text:
+                                break
+                            # If currently > 6 (e.g. 8 Sec), step left; else step right
+                            if any(x in cur_text for x in ("7 sec", "8 sec", "9 sec", "10 sec")):
+                                await page.keyboard.press("ArrowLeft")
+                            else:
+                                await page.keyboard.press("ArrowRight")
+                            await asyncio.sleep(0.15)
+            except Exception as exc:
+                logger.warning("Could not adjust Flow length slider to 6 Sec: %s", exc)
+
         await page.keyboard.press("Escape")
         await asyncio.sleep(0.4)
 
@@ -275,16 +310,29 @@ class GoogleFlowClient:
                 f"Google Flow is not in Video mode (Settings trigger shows: '{trigger_text.strip()}'). Aborting before submit."
             )
 
-    async def _upload_scene_image(self, page, img_file: Path) -> None:
-        """Upload scene image into Google Flow Start frame / prompt box."""
-        # 1. Direct file input if already present
-        file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
-        if await file_input.count() > 0:
-            await file_input.set_input_files(str(img_file))
-            await asyncio.sleep(1.5)
-            return
+    async def _collect_overlay_img_srcs(self, overlay) -> list[str]:
+        try:
+            return await overlay.evaluate(
+                """(root) => Array.from(root.querySelectorAll('img')).map(img => img.currentSrc || img.src || '').filter(Boolean)"""
+            )
+        except Exception:
+            return []
 
-        # 2. Open Start frame / Add ingredients picker
+    async def _upload_scene_image(self, page, img_file: Path) -> None:
+        """Upload scene image and explicitly select the newly uploaded thumbnail in the Start frame."""
+        # 1. Clear any previously attached Start frame thumbnail so stale image is never reused
+        for clear_sel in (
+            "button[aria-label*='Remove start' i]",
+            "button[aria-label*='Clear start' i]",
+            "button[aria-label*='Remove frame' i]",
+            "button[aria-label*='Remove image' i]",
+        ):
+            clr = page.locator(clear_sel).first
+            if await clr.count() > 0 and await clr.is_visible():
+                await clr.click()
+                await asyncio.sleep(0.4)
+
+        # 2. Open Start frame picker (do not blindly upload to hidden library input without attaching)
         opened = False
         for opener_sel in (
             "button:has-text('Start')",
@@ -303,11 +351,16 @@ class GoogleFlowClient:
                 "Google Flow image upload trigger not found; cannot upload required scene image."
             )
 
-        # Check if file input appeared inside modal
-        file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
+        overlay = page.locator(".cdk-overlay-container").last
+        before_srcs = set(await self._collect_overlay_img_srcs(overlay))
+
+        # 3. Upload the new image inside the opened picker
+        file_input = overlay.locator(", ".join(FILE_INPUT_SELECTORS)).first
+        if await file_input.count() == 0:
+            file_input = page.locator(", ".join(FILE_INPUT_SELECTORS)).first
+
         if await file_input.count() > 0:
             await file_input.set_input_files(str(img_file))
-            await asyncio.sleep(2.0)
         else:
             upload_btn = page.locator(
                 ".cdk-overlay-container button:has-text('Upload media'), button:has-text('Upload media')"
@@ -320,14 +373,48 @@ class GoogleFlowClient:
                 await upload_btn.click()
             fc = await fc_info.value
             await fc.set_files(str(img_file))
-            await asyncio.sleep(3.5)
 
+        # 4. Wait for the newly uploaded thumbnail to appear in the overlay and click it explicitly
+        new_src = ""
+        for _ in range(20):
+            await asyncio.sleep(0.5)
+            cur_srcs = await self._collect_overlay_img_srcs(overlay)
+            added = [s for s in cur_srcs if s not in before_srcs]
+            if added:
+                new_src = added[0]
+                break
+
+        if new_src:
+            new_thumb = overlay.locator(f"img[src='{new_src}']").first
+            if await new_thumb.count() > 0 and await new_thumb.is_visible():
+                await new_thumb.click()
+                await asyncio.sleep(0.6)
+        else:
+            # Fallback: click the very first media card in the picker (newest upload)
+            first_thumb = overlay.locator("img").first
+            if await first_thumb.count() > 0 and await first_thumb.is_visible():
+                await first_thumb.click()
+                await asyncio.sleep(0.6)
+
+        # 5. Click 'Add to prompt' if still visible
         add_to_prompt = page.locator(
             ".cdk-overlay-container button:has-text('Add to prompt'), button:has-text('Add to prompt')"
         ).first
         if await add_to_prompt.count() > 0 and await add_to_prompt.is_visible():
             await add_to_prompt.click()
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.8)
+
+        # 6. Verify Start frame now has an attached image (Start text-only button is replaced or thumbnail exists)
+        start_btn = page.locator("button:has-text('Start')").first
+        if await start_btn.count() > 0 and await start_btn.is_visible():
+            has_img = await start_btn.locator("img").count() > 0
+            if not has_img:
+                # Some Flow layouts place the thumbnail adjacent to Start inside the prompt box
+                prompt_imgs = await page.locator("form img, [contenteditable='true'] ~ div img").count()
+                if prompt_imgs == 0 and not new_src:
+                    raise FlowPreSubmitError(
+                        "Uploaded image was not attached to Google Flow Start frame; aborting before Generate."
+                    )
 
     async def generate_scene_video(
         self,

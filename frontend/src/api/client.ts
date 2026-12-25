@@ -1,6 +1,7 @@
 import type {
   Asset,
   AssetType,
+  BulkAudioJob,
   BulkImageJob,
   BulkVideoJob,
   CharacterProfile,
@@ -227,6 +228,11 @@ export const api = {
       method: "POST",
     }),
 
+  pauseOrchestration: (jobId: number) =>
+    request<OrchestrationJob>(`/api/orchestrate/${jobId}/pause`, {
+      method: "POST",
+    }),
+
   listOrchestrationJobs: () =>
     request<OrchestrationJob[]>("/api/orchestrate"),
 
@@ -344,6 +350,42 @@ export const api = {
         method: "POST",
       }
     ),
+
+  getLatestProjectAudio: (projectId: number) =>
+    request<BulkAudioJob>(`/api/audio/bulk/project/${projectId}/latest`),
+
+  startBulkAudioGeneration: (payload: {
+    project_id?: number;
+    story_title?: string;
+  }) =>
+    request<BulkAudioJob>("/api/audio/bulk/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}`),
+
+  pauseBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/pause`, {
+      method: "POST",
+    }),
+
+  resumeBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/resume`, {
+      method: "POST",
+    }),
+
+  retryFailedBulkAudio: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/retry-failed`, {
+      method: "POST",
+    }),
+
+  cancelBulkAudioJob: (jobId: string) =>
+    request<BulkAudioJob>(`/api/audio/bulk/${jobId}/cancel`, {
+      method: "POST",
+    }),
 
   updateScene: (projectId: number, sceneId: number, payload: Partial<Scene>) =>
     request<Scene>(`/api/projects/${projectId}/scenes/${sceneId}`, {

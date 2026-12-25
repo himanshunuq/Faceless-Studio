@@ -224,6 +224,9 @@ class MasterOrchestrator:
                 handoff_model = StoryHandoffPayload.model_validate(a2_data["handoff"])
 
                 project.script_text = a2_data["script_text"]
+                project.hook_line = handoff_model.hook_line
+                project.seekh = handoff_model.seekh
+                project.target_duration_seconds = handoff_model.target_duration_seconds
                 project.seo_title = a2_data.get("seo_title") or project.seo_title
                 project.seo_description = a2_data.get("seo_description") or project.seo_description
                 project.hashtags = a2_data.get("hashtags") or project.hashtags
@@ -305,8 +308,14 @@ class MasterOrchestrator:
                             project_id=project.id,
                             order_index=int(item.get("order_index", idx)),
                             story_phase=ph_str,
+                            phase=str(item.get("phase", "hook"))[:30],
                             title=str(item.get("title", f"Scene {idx}"))[:200],
                             narration_text=str(item.get("narration_text", "")),
+                            dialogue_hindi=str(item.get("dialogue_hindi") or item.get("narration_text") or ""),
+                            speaker=str(item.get("speaker") or "narrator")[:120],
+                            emotion=str(item.get("emotion") or "curious")[:80],
+                            sound_effect=str(item.get("sound_effect") or "")[:120],
+                            audio_status="pending",
                             dialogues_json=json.dumps(item.get("dialogues") or [], ensure_ascii=False),
                             visual_description=str(item.get("visual_description", "")),
                             character_description=str(item.get("character_description", "")),

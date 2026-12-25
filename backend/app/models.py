@@ -17,9 +17,12 @@ class Project(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     topic: Mapped[str] = mapped_column(Text, nullable=False)
-    language: Mapped[str] = mapped_column(String(20), default="hi", nullable=False)  # hi | en | hi-en
+    language: Mapped[str] = mapped_column(String(20), default="hindi", nullable=False)  # hindi | hi | en
     platform_target: Mapped[str] = mapped_column(String(50), default="youtube_shorts", nullable=False)
     status: Mapped[str] = mapped_column(String(40), default="not_started", nullable=False)
+    hook_line: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    seekh: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer, default=56, nullable=False)
     script_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     script_approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     seo_title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
@@ -53,8 +56,15 @@ class Scene(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     story_phase: Mapped[str] = mapped_column(String(30), default="DECLARE", nullable=False)
+    phase: Mapped[str] = mapped_column(String(30), default="hook", nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     narration_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    dialogue_hindi: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    speaker: Mapped[str] = mapped_column(String(120), default="narrator", nullable=False)
+    emotion: Mapped[str] = mapped_column(String(80), default="curious", nullable=False)
+    sound_effect: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    audio_path: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    audio_status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
     dialogues_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     visual_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     character_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -122,6 +132,9 @@ class ExportJob(Base):
     output_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     subtitle_file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     ffmpeg_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    verified_duration_seconds: Mapped[float] = mapped_column(Integer, default=0, nullable=False)
+    verified_resolution: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    has_audio_stream: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -208,3 +221,24 @@ class VideoRetryApprovalToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BulkAudioJob(Base):
+    """Persists bulk Hindi TTS audio generation job state across restarts."""
+
+    __tablename__ = "bulk_audio_jobs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    story_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    story_slug: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(40), default="piper", nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)  # pending | running | paused | completed | failed | cancelled
+    total_scenes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_scene_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    scenes_state_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

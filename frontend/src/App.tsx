@@ -13,6 +13,7 @@ import { ScriptEditor } from "./pages/ScriptEditor";
 import { StoryboardStudio } from "./pages/StoryboardStudio";
 import { TopicResearch } from "./pages/TopicResearch";
 import { VideoAssembly } from "./pages/VideoAssembly";
+import { VoiceoverAudioPage } from "./pages/VoiceoverAudioPage";
 import type { Asset, DashboardStats, Project, Scene } from "./types/studio";
 
 export function App() {
@@ -137,13 +138,9 @@ export function App() {
         )}
 
         {activeNav === "voiceover" && (
-          <AssetLibrary
+          <VoiceoverAudioPage
             project={activeProject}
             scenes={scenes}
-            assets={assets}
-            filterType="voiceover"
-            allowAudioSubtypes
-            title="Voiceover & Audio Library"
             onRefresh={refreshAll}
           />
         )}

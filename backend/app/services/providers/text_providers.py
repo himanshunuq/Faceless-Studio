@@ -127,9 +127,10 @@ def get_active_text_provider() -> tuple[TextGenerationProvider, bool, str]:
 
 def build_topic_prompt(niche: str, language: str, platform_target: str, count: int) -> str:
     return (
-        f"Generate {count} viral faceless short-video topic ideas for {platform_target} in language='{language}' "
-        f"for the niche: '{niche}'.\n"
-        "Return strict JSON array of objects with keys: title, hook_question, angle, suggested_phases "
+        f"Generate {count} viral faceless YouTube Shorts (9:16, 55-60s) topic ideas for {platform_target} "
+        f"in pure Hindi (Devanagari script, NO Bhojpuri) for the niche: '{niche}'.\n"
+        "Rule: Each hook_line MUST be punchy and speakable in a single breath (max 12-15 Hindi words).\n"
+        "Return strict JSON array of objects with keys: title, title_draft, hook_question, hook_line, seekh, angle, suggested_phases "
         "(subset of DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL)."
     )
 
@@ -140,38 +141,58 @@ def fallback_topic_ideas(niche: str, language: str, count: int) -> list[TopicIde
         (
             f"{niche}: असली विज्ञान जो कोई नहीं बताता" if is_hindi else f"The Hidden Science Behind {niche}",
             f"क्या आपने कभी सोचा है कि {niche} असल में अंदर से कैसे काम करता है?" if is_hindi else f"Have you ever wondered how {niche} actually works inside?",
+            f"एक सेकंड रुकिए—{niche} का ये राज़ आपको हैरान कर देगा!" if is_hindi else f"Wait—this hidden secret of {niche} will shock you!",
+            f"सही जानकारी और समझदारी हमेशा नुकसान से बचाती है।" if is_hindi else "True knowledge always protects us.",
             "Curiosity gap + visual X-ray cutaway breakdown",
             [StoryPhase.DECLARE, StoryPhase.ASSESSMENT, StoryPhase.ISOLATE, StoryPhase.PROCESS, StoryPhase.REVEAL],
         ),
         (
             f"{niche} की 3 सबसे बड़ी गलतियाँ" if is_hindi else f"3 Common Myths About {niche}",
             f"90% लोग {niche} के बारे में यह एक बात गलत समझते हैं!" if is_hindi else f"90% of people get this one thing wrong about {niche}!",
+            f"90% लोग {niche} में यही गलती हर रोज़ दोहराते हैं!" if is_hindi else f"90% of people repeat this mistake with {niche}!",
+            "बिना सोचे-समझे की गई गलती भारी पड़ सकती है।" if is_hindi else "Acting without thinking leads to trouble.",
             "Myth-busting with fast visual contrast",
             [StoryPhase.DECLARE, StoryPhase.ISOLATE, StoryPhase.PROCESS, StoryPhase.REVEAL],
         ),
         (
-            f"60 सेकंड में {niche} का पूरा सच" if is_hindi else f"{niche} Explained in 35 Seconds",
-            f"सिर्फ 35 सेकंड में समझिए {niche} का पूरा सिस्टम!" if is_hindi else f"Understand the entire {niche} mechanism in 35 seconds!",
+            f"60 सेकंड में {niche} का पूरा सच" if is_hindi else f"{niche} Explained in 56 Seconds",
+            f"सिर्फ 56 सेकंड में समझिए {niche} का पूरा सिस्टम!" if is_hindi else f"Understand the entire {niche} mechanism in 56 seconds!",
+            f"सिर्फ एक मिनट में {niche} का पूरा सच जान लीजिए!" if is_hindi else f"See the complete truth of {niche} in under a minute!",
+            "धैर्य और ध्यान से हर काम आसान हो जाता है।" if is_hindi else "Patience and focus make everything clear.",
             "Step-by-step transformation",
             [StoryPhase.DECLARE, StoryPhase.ASSESSMENT, StoryPhase.ISOLATE, StoryPhase.PROCESS, StoryPhase.BUILD, StoryPhase.REVEAL],
         ),
         (
             f"अगर {niche} न हो तो क्या होगा?" if is_hindi else f"What Happens If {niche} Stops Working?",
             f"सोचिए अगर आज {niche} अचानक बंद हो जाए तो क्या होगा?" if is_hindi else f"What would happen if {niche} suddenly disappeared today?",
+            f"सोचिए, अगर आज {niche} अचानक गायब हो जाए तो?" if is_hindi else f"Imagine if {niche} vanished today!",
+            "छोटी चीज़ों की कद्र समय रहते करनी चाहिए।" if is_hindi else "Value important things before it is too late.",
             "What-if scenario + chain reaction",
             [StoryPhase.DECLARE, StoryPhase.ASSESSMENT, StoryPhase.BUILD, StoryPhase.REVEAL],
         ),
         (
             f"{niche} के पीछे का स्मार्ट डिज़ाइन" if is_hindi else f"Why {niche} Is Designed This Way",
             f"क्या आपने नोटिस किया कि {niche} में यह खास हिस्सा क्यों होता है?" if is_hindi else f"Did you notice why {niche} has this hidden detail?",
+            f"क्या आपने कभी {niche} का ये छुपा हिस्सा देखा है?" if is_hindi else f"Have you noticed this hidden detail in {niche}?",
+            "हर छोटे डिज़ाइन के पीछे एक बड़ी वजह होती है।" if is_hindi else "Every smart design has a clear purpose.",
             "Micro-detail engineering reveal",
             [StoryPhase.DECLARE, StoryPhase.ISOLATE, StoryPhase.PROCESS, StoryPhase.REVEAL],
         ),
     ]
     ideas: list[TopicIdea] = []
     for idx in range(min(count, len(templates))):
-        t, h, a, phases = templates[idx]
-        ideas.append(TopicIdea(title=t, hook_question=h, angle=a, suggested_phases=phases))
+        t, h, hook_line, seekh, a, phases = templates[idx]
+        ideas.append(
+            TopicIdea(
+                title=t,
+                title_draft=t,
+                hook_question=h,
+                hook_line=hook_line,
+                seekh=seekh,
+                angle=a,
+                suggested_phases=phases,
+            )
+        )
     return ideas
 
 
@@ -193,28 +214,33 @@ def build_script_prompt(
     phases_str = ", ".join(suggested_phases) if suggested_phases else "DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL"
     is_story = _is_tuntun_story_topic(f"{topic} {topic_title} {topic_angle}")
     style_guidance = (
-        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for a 35-42s voiceover.\n"
-        "- Use Devanagari script for all character names in Hindi scripts (e.g., टुनटुन, कालू कौवा — never Roman script inside Hindi prose).\n"
+        "- Write a genuine, engaging family-friendly cartoon/moral story in pure spoken Hindi (Devanagari only, ZERO Bhojpuri).\n"
+        "- Target duration: 55-60 seconds (56s = 8 scenes x 7s for moral story; 60s = 10 scenes x 6s for comedy episode).\n"
+        "- Use Devanagari script for all character names in Hindi scripts (e.g., टुनटुन, कालू कौवा, बबलू बंदर).\n"
+        "- Scene 1 MUST start with a strong 2-second visual + spoken hook (`hook_line`).\n"
+        "- Final scene MUST deliver the clear moral (`seekh`) plus a natural Hindi subscribe line.\n"
+        "- Danger/tension MUST be visible on screen in `visual_description`, not only in words.\n"
+        "- Every scene/phase MUST have an exact `dialogue_hindi` (max 15-18 Hindi words for a 7s scene), `speaker`, `phase` (hook/setup/escalation/payoff/seekh), `emotion`, and `sound_effect`.\n"
         "- Follow clear cause-effect across all 6 labeled phases with NO character teleportation.\n"
         if is_story
         else f"- Stay 100% focused on the exact topic '{topic_title or topic}'. Do NOT invent unrelated birds, crows, or forest stories.\n"
-        "- Write natural spoken narration in the requested language explaining and visualizing every step/concept of this exact topic across all 6 phases.\n"
+        "- Write pure Hindi (NO Bhojpuri) spoken narration & exact `dialogue_hindi` (max 15-18 Hindi words per 7s scene) for every phase.\n"
+        "- Scene 1 MUST have a strong hook (`hook_line`) and final scene MUST have a clear takeaway (`seekh`) + subscribe line.\n"
         "- Define visual subjects/objects in `objects` and `characters` that genuinely belong to this exact topic.\n"
     )
     return (
-        f"Write a {duration_seconds}-second faceless short-video script in language='{language}' (tone={tone}).\n"
+        f"Write a {duration_seconds}-second faceless YouTube Shorts (9:16) script in pure Hindi (language='{language}', tone={tone}).\n"
         f"Topic Title: {topic_title or topic}\n"
         f"Hook Question: {topic}\n"
         f"Concept / Angle: {topic_angle or 'Engaging visual short'}\n"
         f"Required 6 Phases: {phases_str}\n"
         "Requirements:\n"
         f"{style_guidance}"
-        "- Strictly FORBID textbook endings ('नैतिक सीख:') and channel-subscription sentences ('जुड़े रहिए', 'subscribe') inside script_text.\n"
-        "- SEO metadata MUST match the actual topic.\n"
+        "- SEO metadata MUST be in Hindi and match the actual topic.\n"
         f"Extra instructions: {custom or 'None'}.\n"
         "Return strict JSON object with keys:\n"
-        "  story_title (string), target_duration_seconds (int, sum of phase durations), language (string), aspect_ratio ('9:16'),\n"
-        "  phases (array of 6 objects in exact order DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL; each with: phase_name, narration, dialogues (array of {speaker, line}), duration_seconds (int), visual_description, story_purpose),\n"
+        "  story_title (string), hook_line (string), seekh (string), target_duration_seconds (int, 55-60), language ('hindi'), aspect_ratio ('9:16'),\n"
+        "  phases (array of 6 objects in exact order DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL; each with: phase_name, phase (hook|setup|escalation|payoff|seekh), narration, dialogue_hindi, speaker, emotion, sound_effect, dialogues (array of {speaker, line}), duration_seconds (int), visual_description, story_purpose),\n"
         "  characters (array of {character_id, name, visual_appearance, personality, distinguishing_features}),\n"
         "  objects (array of {object_id, name, size, shape, color, texture, visual_appearance, transformation_rules}),\n"
         "  seo_title, seo_description, hashtags, tags."
@@ -226,60 +252,74 @@ def fallback_story_script_payload(
     hook_question: str,
     angle: str,
     language: str,
-    target_duration_seconds: int = 38,
+    target_duration_seconds: int = 56,
 ) -> dict:
-    """Topic-aware fallback when Gemini fails; uses TunTunToli bird story only for TunTunToli topics."""
+    """Topic-aware fallback when Gemini fails; supports 56s (8x7s) / 60s (10x6s) Hindi Shorts."""
     is_tuntun = _is_tuntun_story_topic(f"{title} {hook_question} {angle}")
+    dur = int(target_duration_seconds or 56)
+    # Allocate phase durations summing exactly to dur
+    if dur == 56:
+        p_durs = [7, 7, 7, 14, 7, 14]
+    elif dur == 60:
+        p_durs = [6, 12, 6, 12, 12, 12]
+    else:
+        base = max(3, dur // 6)
+        rem = dur - base * 6
+        p_durs = [base + (1 if i < rem else 0) for i in range(6)]
+
+    hook_line = hook_question.strip() or f"{title} का ये राज़ आपको चौंका देगा!"
+    seekh_line = "लालच और जल्दबाज़ी हमेशा मुसीबत लाती है, समझदारी से ही जीत होती है! ऐसे ही मज़ेदार कहानियों के लिए सब्सक्राइब करें।"
+
     if language.startswith("hi") and not is_tuntun:
         clean_title = (title or hook_question or "Topic").strip()
         phases = [
             {
                 "phase_name": "DECLARE",
-                "narration": f"{hook_question} आइए देखते हैं {clean_title} के पीछे की असली प्रक्रिया।",
+                "narration": f"{hook_line} आइए देखते हैं {clean_title} के पीछे का असली सच।",
                 "dialogues": [],
-                "duration_seconds": 6,
-                "visual_description": f"Dramatic vertical 9:16 opening hook showcasing {clean_title} in crisp studio lighting.",
+                "duration_seconds": p_durs[0],
+                "visual_description": f"Dramatic vertical 9:16 opening hook showcasing {clean_title} with high-contrast danger/curiosity cue in crisp studio lighting.",
                 "story_purpose": "Opening curiosity hook",
             },
             {
                 "phase_name": "ASSESSMENT",
-                "narration": f"सबसे पहले {clean_title} के मुख्य कच्चे हिस्से और शुरुआती रूप को ध्यान से देखा जाता है।",
+                "narration": f"सबसे पहले {clean_title} के शुरुआती हिस्से को पास से देखिए जहाँ सारा खेल शुरू होता है।",
                 "dialogues": [],
-                "duration_seconds": 6,
+                "duration_seconds": p_durs[1],
                 "visual_description": f"Close-up inspection of raw materials and initial stage of {clean_title}.",
                 "story_purpose": "Establish core ingredients/elements",
             },
             {
                 "phase_name": "ISOLATE",
-                "narration": f"यहीं पर सबसे ज़रूरी स्टेप आता है—{clean_title} के हर हिस्से को अलग करके तैयार किया जाता है।",
+                "narration": f"यहीं पर सबसे ज़रूरी मोड़ आता है—{clean_title} के मुख्य हिस्से को अलग किया जाता है।",
                 "dialogues": [],
-                "duration_seconds": 6,
+                "duration_seconds": p_durs[2],
                 "visual_description": f"Isolated macro view of key transformation step in {clean_title}.",
                 "story_purpose": "Highlight critical step",
             },
             {
                 "phase_name": "PROCESS",
-                "narration": f"अब तापमान, समय और सटीक प्रक्रिया से {clean_title} का असली बदलाव शुरू होता है।",
+                "narration": f"अब तेज़ बदलाव और दबाव से {clean_title} के अंदर असली प्रक्रिया शुरू होती है।",
                 "dialogues": [],
-                "duration_seconds": 7,
-                "visual_description": f"Dynamic transformation sequence showing {clean_title} in active production/process.",
+                "duration_seconds": p_durs[3],
+                "visual_description": f"Dynamic transformation sequence showing visible tension and active motion in {clean_title}.",
                 "story_purpose": "Core transformation process",
             },
             {
                 "phase_name": "BUILD",
-                "narration": f"धीरे-धीरे सारा मिश्रण और ढांचा एक साथ जुड़कर {clean_title} का फाइनल रूप लेने लगता है।",
+                "narration": f"धीरे-धीरे सारे हिस्से जुड़कर {clean_title} का पूरा रूप लेने लगते हैं।",
                 "dialogues": [],
-                "duration_seconds": 7,
+                "duration_seconds": p_durs[4],
                 "visual_description": f"Building anticipation as {clean_title} takes its polished final form.",
                 "story_purpose": "Build toward final result",
             },
             {
                 "phase_name": "REVEAL",
-                "narration": f"और इस तरह तैयार होता है शानदार {clean_title}—एकदम परफेक्ट और हैरान करने वाला नतीजा!",
+                "narration": f"और ऐसे तैयार होता है शानदार {clean_title}! {seekh_line}",
                 "dialogues": [],
-                "duration_seconds": 6,
+                "duration_seconds": p_durs[5],
                 "visual_description": f"Final hero reveal of {clean_title} in rich cinematic lighting, 9:16 vertical.",
-                "story_purpose": "Final reveal payoff",
+                "story_purpose": "Final reveal payoff and seekh",
             },
         ]
         characters = [
@@ -307,11 +347,13 @@ def fallback_story_script_payload(
         return {
             "script_text": script_text,
             "seo_title": f"{clean_title} | #Shorts",
-            "seo_description": f"{clean_title} — {hook_question}",
-            "hashtags": "#Shorts #HindiFacts #Explained",
+            "seo_description": f"{clean_title} — {hook_line}",
+            "hashtags": "#Shorts #HindiFacts #HindiKahani",
             "tags": f"{clean_title}, hindi shorts, explained",
             "handoff": {
                 "story_title": clean_title,
+                "hook_line": hook_line,
+                "seekh": seekh_line,
                 "target_duration_seconds": sum(p["duration_seconds"] for p in phases),
                 "language": language,
                 "aspect_ratio": "9:16",
@@ -324,51 +366,51 @@ def fallback_story_script_payload(
         phases = [
             {
                 "phase_name": "DECLARE",
-                "narration": f"{hook_question} जंगल में टुनटुन चिड़िया को झाड़ियों के पीछे एक चमकती चीज़ मिली।",
+                "narration": f"क्या जंगल में मिला ये सुनहरा अंडा असली सोना है?",
                 "dialogues": [],
-                "duration_seconds": 6,
-                "visual_description": "TunTun peeks behind green forest bushes as a warm golden glow lights up her face.",
-                "story_purpose": "Opening curiosity hook and object discovery",
+                "duration_seconds": p_durs[0],
+                "visual_description": "TunTun peeks behind green forest bushes as a warm golden glow lights up her face, with a shadowy crow silhouette watching from above.",
+                "story_purpose": "Opening curiosity hook and visible danger",
             },
             {
                 "phase_name": "ASSESSMENT",
-                "narration": "टुनटुन ने पास से देखा—वह भारी था और उससे मीठी खुशबू आ रही थी। उसने सोचा, क्या यह जादुई सोने का अंडा है?",
+                "narration": "टुनटुन ने पास से देखा—ये भारी था और इससे मीठी खुशबू आ रही थी।",
                 "dialogues": [],
-                "duration_seconds": 7,
+                "duration_seconds": p_durs[1],
                 "visual_description": "Close-up of a lemon-sized, orange-gold textured object glistening with dew while TunTun inspects it.",
-                "story_purpose": "Establish object identity and subtle fruit clues without spoiling the twist",
+                "story_purpose": "Establish object identity and subtle fruit clues",
             },
             {
                 "phase_name": "ISOLATE",
-                "narration": "पास के पेड़ से कालू कौवा चुपचाप देख रहा था। टुनटुन के जाते ही कालू ने उसे उठा लिया।",
+                "narration": "पेड़ से कालू कौवा देख रहा था, मौका मिलते ही उसने झपट्टा मारा!",
                 "dialogues": [{"speaker": "कालू कौवा", "line": "वाह! आज तो मेरी लॉटरी लग गई!"}],
-                "duration_seconds": 6,
+                "duration_seconds": p_durs[2],
                 "visual_description": "Kallu Crow swoops down from a high branch and snatches the golden object with a greedy grin.",
                 "story_purpose": "Theft inciting incident and antagonist introduction",
             },
             {
                 "phase_name": "PROCESS",
-                "narration": "टुनटुन लौटी तो घोंसला खाली था। जमीन पर कालू के काले पंख और मीठी खुशबू देखकर टुनटुन पीछा करने लगी।",
+                "narration": "टुनटुन लौटी तो घोंसला खाली था! कालू के काले पंख देखकर उसने पीछा किया।",
                 "dialogues": [],
-                "duration_seconds": 6,
-                "visual_description": "TunTun discovers her empty nest, spots black feathers and golden scent trails, and flies after them.",
+                "duration_seconds": p_durs[3],
+                "visual_description": "TunTun discovers her empty nest, spots fallen black feathers and sticky golden drops, and flies urgently after them.",
                 "story_purpose": "Clue tracking and rising suspense",
             },
             {
                 "phase_name": "BUILD",
-                "narration": "धूप पड़ते ही उस चीज़ की सुनहरी परत पिघलने लगी और वह एक चिपचिपा मीठा जंगली फल निकला, जिससे कालू के पंख चिपक गए।",
+                "narration": "तेज़ धूप में सुनहरी परत पिघली और चिपचिपे रस से कालू के पंख चिपक गए!",
                 "dialogues": [],
-                "duration_seconds": 7,
-                "visual_description": "Sunlight melts the golden dew layer into sticky sweet juice that glues Kallu Crow's wings.",
-                "story_purpose": "Gradual sunlight transformation and climax",
+                "duration_seconds": p_durs[4],
+                "visual_description": "Direct sunlight melts the golden dew layer into sticky sweet juice that glues Kallu Crow's flapping wings in mid-air.",
+                "story_purpose": "Visible danger, sunlight transformation and climax",
             },
             {
                 "phase_name": "REVEAL",
-                "narration": "टुनटुन वहाँ पहुँची तो कालू गोल-गोल घूम रहा था। टुनटुन हँस पड़ी।",
-                "dialogues": [{"speaker": "टुनटुन", "line": "कालू भैया, चोरी का फल हमेशा चिपचिपा ही होता है!"}],
-                "duration_seconds": 6,
-                "visual_description": "TunTun laughs from a branch while Kallu Crow spins comically stuck in the sticky fruit.",
-                "story_purpose": "Humorous payoff and resolution",
+                "narration": "कालू चक्कर खाकर गिरा और टुनटुन मुस्कुरा उठी।",
+                "dialogues": [{"speaker": "टुनटुन", "line": "लालच का फल हमेशा भारी पड़ता है! ऐसी कहानियों के लिए सब्सक्राइब करें।"}],
+                "duration_seconds": p_durs[5],
+                "visual_description": "TunTun smiles warmly from a branch while Kallu Crow sits dizzy in sticky fruit juice.",
+                "story_purpose": "Humorous payoff, moral seekh, and subscribe line",
             },
         ]
         characters = [
@@ -407,11 +449,13 @@ def fallback_story_script_payload(
         return {
             "script_text": script_text,
             "seo_title": f"{title} | {hook_question} #TunTunToli",
-            "seo_description": f"{title} — {angle} देखिए टुनटुन चिड़िया की यह प्यारी और मजेदार हिंदी कार्टून कहानी।",
+            "seo_description": f"{title} — {angle} देखिए टुनटुन चिड़िया की यह प्यारी हिंदी कार्टून कहानी।",
             "hashtags": "#TunTunToli #HindiKahani #HindiCartoon #MoralStory",
             "tags": "tuntuntoli, hindi moral story, kids cartoon hindi, tuntun chidiya, kallu kauwa",
             "handoff": {
                 "story_title": title,
+                "hook_line": phases[0]["narration"],
+                "seekh": seekh_line,
                 "target_duration_seconds": sum(p["duration_seconds"] for p in phases),
                 "language": language,
                 "aspect_ratio": "9:16",
@@ -472,42 +516,57 @@ def build_structured_storyboard_prompt(handoff: dict, visual_style: str) -> str:
     """Build a storyboard prompt using the full structured Agent 2 -> Agent 3 handoff."""
     import json as _json
 
+    target_dur = int(handoff.get("target_duration_seconds", 56))
+    scene_rule = (
+        "8 scenes x 7s = 56s (moral story)"
+        if target_dur <= 56
+        else "10 scenes x 6s = 60s (comedy episode)"
+    )
+
     return (
         f"Convert this structured story handoff into an ordered vertical ({handoff.get('aspect_ratio', '9:16')}) storyboard.\n"
         f"Visual style: {visual_style}\n"
-        f"Target total duration: {handoff.get('target_duration_seconds', 38)} seconds.\n\n"
+        f"Target total duration: {target_dur} seconds (LOCKED 55-60s, max 60s). Recommended layout: {scene_rule}.\n\n"
         "RULES:\n"
-        "1. Preserve all 6 phases in order (DECLARE -> ASSESSMENT -> ISOLATE -> PROCESS -> BUILD -> REVEAL). A phase may have 1 or more scenes.\n"
-        "2. Do NOT invent new characters or objects; only reference character_ids and object_ids defined in the handoff.\n"
-        "3. VISIBILITY ACCURACY (CRITICAL): character_ids and object_ids MUST contain ONLY characters and objects VISIBLY PRESENT in that scene's frame. "
-        "If a character left (e.g. TunTun went to drink water) or is not visible, do NOT include their ID. "
-        "If the golden fruit is stolen/missing (e.g. empty-nest scene), do NOT include its object_id; describe clues like black feathers or scent trails in visual_description.\n"
-        "4. CANONICAL IDENTITY: In character_description, ALWAYS include the exact canonical visual_appearance and distinguishing_features from the handoff for every visible character_id (never shorten TunTun to 'cute bird'). Keep visible object descriptions faithful to the handoff.\n"
-        "5. SCENE ACTION & COMPOSITION: Clearly specify character position, expression, action (character_actions), object_position, foreground_background, camera_angle (framing + shot type), and lighting_environment.\n"
-        "6. Preserve EVERY narration and dialogue line from the handoff.\n"
-        "7. Sum of scene duration_seconds MUST equal target_duration_seconds (within +/- 2s).\n\n"
+        "1. Preserve all 6 story_phase values in order (DECLARE -> ASSESSMENT -> ISOLATE -> PROCESS -> BUILD -> REVEAL). A phase may have 1 or more scenes to reach 8 or 10 scenes.\n"
+        "2. Also set `phase` on every scene to one of: hook (Scene 1), setup, escalation, payoff, seekh (final scene).\n"
+        "3. Every scene MUST have `dialogue_hindi` (exact spoken Hindi line in Devanagari, max 15-18 words for 7s), `speaker` ('narrator' or character name), `emotion`, and `sound_effect`.\n"
+        "4. ANTI-REPETITION: No two consecutive scenes may look identical — at least one of location, camera_angle, or character_actions MUST change between consecutive scenes.\n"
+        "5. POSE CONTINUITY: Each scene's start_pose MUST connect logically to the previous scene's end_pose.\n"
+        "6. VISIBILITY ACCURACY (CRITICAL): character_ids and object_ids MUST contain ONLY characters and objects VISIBLY PRESENT in that scene's frame.\n"
+        "7. CANONICAL IDENTITY: In character_description, ALWAYS include the exact canonical visual_appearance and distinguishing_features from the handoff for every visible character_id.\n"
+        "8. Sum of scene duration_seconds MUST equal target_duration_seconds (55-60s hard lock).\n\n"
         f"Handoff JSON:\n{_json.dumps(handoff, ensure_ascii=False, indent=2)}\n\n"
-        "Return strict JSON array of scene objects with keys: order_index, story_phase, title, narration_text, "
-        "dialogues (array of {speaker, line}), visual_description, character_ids (array), object_ids (array), "
-        "character_description, character_actions, object_position, foreground_background, camera_angle, lighting_environment, visual_style, "
+        "Return strict JSON array of scene objects with keys: order_index, story_phase, phase, title, narration_text, "
+        "dialogue_hindi, speaker, emotion, sound_effect, dialogues (array of {speaker, line}), visual_description, "
+        "character_ids (array), object_ids (array), character_description, character_actions, object_position, "
+        "foreground_background, camera_angle, lighting_environment, visual_style, start_pose, end_pose, "
         "image_prompt, negative_prompt, video_prompt, duration_seconds."
     )
 
 
+def _split_hindi_sentences(text: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"[।!?]+", text or "") if p.strip()]
+    return parts or [text.strip()]
+
+
 def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dict]:
-    """Deterministic storyboard fallback preserving visible characters, objects, dialogues, and exact duration."""
+    """Deterministic storyboard fallback producing 8x7s=56s or 10x6s=60s with full Hindi dialogue & anti-repetition."""
     chars = {c["character_id"]: c for c in handoff.get("characters", [])}
     objs = {o["object_id"]: o for o in handoff.get("objects", [])}
-    obj_summary = "; ".join(f"{o['name']}: {o['size']}, {o['shape']}, {o['color']}, {o['texture']}" for o in objs.values())
 
-    camera_shots = {
-        "DECLARE": ("Medium close-up, eye-level, 9:16 vertical", "Dappled golden forest sunlight through leaves"),
-        "ASSESSMENT": ("Extreme macro close-up, 9:16 vertical", "Warm morning glow highlighting object texture"),
-        "ISOLATE": ("High-angle sneaky POV shot, 9:16 vertical", "Shaded tree branch contrast with bright clearing"),
-        "PROCESS": ("Dynamic low-angle tracking shot, 9:16 vertical", "Sunbeams filtering onto forest floor clues"),
-        "BUILD": ("Tight close-up push-in, 9:16 vertical", "Direct bright morning sunlight melting golden sheen"),
-        "REVEAL": ("Two-shot medium framing, 9:16 vertical", "Warm bright forest clearing daylight"),
-    }
+    camera_shots = [
+        ("Medium close-up, eye-level, 9:16 vertical", "Dappled golden forest sunlight through leaves"),
+        ("Extreme macro close-up, 9:16 vertical", "Warm morning glow highlighting object texture"),
+        ("High-angle sneaky POV shot, 9:16 vertical", "Shaded tree branch contrast with bright clearing"),
+        ("Low-angle wide shot, 9:16 vertical", "Sunbeams filtering onto forest floor clues"),
+        ("Dynamic tracking side-angle shot, 9:16 vertical", "Bright shafts of light across winding trail"),
+        ("Tight close-up push-in, 9:16 vertical", "Direct bright morning sunlight melting golden sheen"),
+        ("Wide reaction shot, 9:16 vertical", "Warm sunlit forest clearing"),
+        ("Two-shot medium framing, 9:16 vertical", "Cheerful golden-hour canopy light"),
+        ("Over-the-shoulder medium shot, 9:16 vertical", "Soft dappled afternoon sunlight"),
+        ("Hero front-facing medium close-up, 9:16 vertical", "Warm celebratory sunlight"),
+    ]
 
     all_char_ids = list(chars.keys())
     protagonist_ids = [
@@ -515,10 +574,35 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
     ] or all_char_ids[:1]
     antagonist_ids = [cid for cid in all_char_ids if cid not in protagonist_ids] or all_char_ids[-1:]
 
+    target_dur = int(handoff.get("target_duration_seconds") or 56)
+    phases = handoff.get("phases", [])
+
+    # Build expanded scene specs: 8x7s=56s or 10x6s=60s when target_dur >= 55; else 1 scene per phase
+    expanded: list[tuple[dict, int, str]] = []
+    if target_dur >= 55 and len(phases) == 6:
+        if target_dur >= 59:
+            # 10 scenes x 6s = 60s
+            counts = [1, 2, 1, 2, 2, 2]
+            per_dur = 6
+        else:
+            # 8 scenes x 7s = 56s (moral story default)
+            counts = [1, 1, 1, 2, 1, 2]
+            per_dur = 7
+        for p_idx, phase in enumerate(phases):
+            c = counts[p_idx]
+            for sub in range(c):
+                expanded.append((phase, per_dur, f"part {sub + 1}/{c}" if c > 1 else ""))
+    else:
+        for phase in phases:
+            expanded.append((phase, int(phase["duration_seconds"]), ""))
+
+    total_scenes = len(expanded)
     scenes: list[dict] = []
-    for idx, phase in enumerate(handoff.get("phases", []), start=1):
+    prev_end_pose = "Character resting calmly in starting environment"
+
+    for idx, (phase, sc_dur, part_tag) in enumerate(expanded, start=1):
         pname = phase["phase_name"]
-        cam, light = camera_shots.get(pname, ("Medium shot, 9:16 vertical", "Natural daylight"))
+        cam, light = camera_shots[(idx - 1) % len(camera_shots)]
 
         if pname in ("DECLARE", "ASSESSMENT"):
             c_ids = protagonist_ids
@@ -539,27 +623,85 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
             if cid in chars
         )
 
+        # Map conceptual story phase
+        if idx == 1:
+            c_phase = "hook"
+        elif idx <= 3:
+            c_phase = "setup"
+        elif idx <= total_scenes - 2:
+            c_phase = "escalation"
+        elif idx == total_scenes - 1:
+            c_phase = "payoff"
+        else:
+            c_phase = "seekh"
+
+        dlgs = phase.get("dialogues") or []
+        narr_parts = _split_hindi_sentences(phase.get("narration", ""))
+        if idx == total_scenes and handoff.get("seekh") and not dlgs:
+            dialogue_hindi = str(handoff["seekh"]).strip()
+            speaker = "narrator"
+        elif dlgs and (part_tag == "" or part_tag.endswith("2/2")):
+            dialogue_hindi = str(dlgs[0].get("line", "")).strip()
+            speaker = str(dlgs[0].get("speaker", "narrator")).strip() or "narrator"
+        else:
+            if part_tag.startswith("part 2") and len(narr_parts) == 1:
+                dialogue_hindi = f"आगे देखिए, {narr_parts[0]} — अब कहानी में बड़ा मोड़ आने वाला है!"
+            else:
+                part_i = 0 if not part_tag.startswith("part 2") else min(1, len(narr_parts) - 1)
+                dialogue_hindi = narr_parts[part_i] if narr_parts else phase.get("narration", "")
+            speaker = "narrator"
+
+        emotion_map = {
+            "hook": "curious",
+            "setup": "observant",
+            "escalation": "tense",
+            "payoff": "relieved",
+            "seekh": "wise",
+        }
+        sfx_map = {
+            "hook": "sparkle_chime",
+            "setup": "soft_forest_ambience",
+            "escalation": "whoosh_tension",
+            "payoff": "comical_boing",
+            "seekh": "warm_ending_chime",
+        }
+
+        start_pose = prev_end_pose
+        end_pose = f"Scene {idx} final pose transitioning from {pname.lower()} action ({part_tag or 'main beat'})"
+        prev_end_pose = end_pose
+
+        action_detail = (
+            f"{phase['visual_description']} ({part_tag})" if part_tag else phase["visual_description"]
+        )
+
         scenes.append(
             {
                 "order_index": idx,
                 "story_phase": pname,
-                "title": f"{pname.title()} — {phase.get('story_purpose', '')[:40]}",
-                "narration_text": phase["narration"],
-                "dialogues": phase.get("dialogues", []),
-                "visual_description": phase["visual_description"],
+                "phase": c_phase,
+                "title": f"{pname.title()} — {phase.get('story_purpose', '')[:36]}".strip(" —"),
+                "narration_text": dialogue_hindi,
+                "dialogue_hindi": dialogue_hindi,
+                "speaker": speaker,
+                "emotion": emotion_map.get(c_phase, "curious"),
+                "sound_effect": sfx_map.get(c_phase, "soft_ambience"),
+                "dialogues": dlgs if speaker != "narrator" else [],
+                "visual_description": action_detail,
                 "character_ids": c_ids,
                 "object_ids": o_ids,
                 "character_description": visible_char_desc,
-                "character_actions": phase["visual_description"],
+                "character_actions": action_detail,
                 "object_position": "Center foreground" if o_ids else "Not present in frame",
-                "foreground_background": f"Foreground: {phase['visual_description']}; Background: sunlit forest canopy",
+                "foreground_background": f"Foreground: {action_detail}; Background: sunlit forest canopy",
                 "camera_angle": cam,
                 "lighting_environment": light,
                 "visual_style": visual_style,
-                "image_prompt": f"{visual_style}, {cam}, {light}, {phase['visual_description']}. Visible: {visible_char_desc}. No text.",
-                "negative_prompt": "text, watermark, blurry, distorted anatomy, extra limbs",
-                "video_prompt": f"{cam}, smooth expressive cartoon character animation, {phase['duration_seconds']} seconds",
-                "duration_seconds": int(phase["duration_seconds"]),
+                "start_pose": start_pose,
+                "end_pose": end_pose,
+                "image_prompt": f"{visual_style}, {cam}, {light}, {action_detail}. Visible: {visible_char_desc}. No text.",
+                "negative_prompt": "no text, no watermark, no logo, no extra main character",
+                "video_prompt": f"{cam}, smooth expressive cartoon character animation, {sc_dur} seconds",
+                "duration_seconds": sc_dur,
             }
         )
     return scenes

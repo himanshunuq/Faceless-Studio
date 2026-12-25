@@ -172,10 +172,20 @@ class BulkVideoGenerationManager:
             "project_id": job.project_id,
             "story_title": job.story_title,
             "story_slug": job.story_slug,
+            "language": "hindi",
             "status": job.status,
             "total_scenes": job.total_scenes,
+            "target_duration_seconds": sum(int(s.get("duration_seconds", 7)) for s in scenes),
+            "hook_line": scenes[0].get("dialogue_hindi", "") if scenes else "",
+            "seekh": scenes[-1].get("dialogue_hindi", "") if scenes else "",
             "updated_at": _utcnow_iso(),
-            "scenes": scenes,
+            "scenes": [
+                {
+                    **s,
+                    "video_path": s.get("local_video_path") or s.get("video_url", ""),
+                }
+                for s in scenes
+            ],
         }
         atomic_write_json(manifest_path, payload)
         job.manifest_url = f"/media/videos/{job.story_slug}/manifest.json"
