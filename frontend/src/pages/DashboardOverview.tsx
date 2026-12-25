@@ -52,6 +52,10 @@ export function DashboardOverview({
   const [autoFlowUrl, setAutoFlowUrl] = useState(
     "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f"
   );
+  const [claudeChatUrl, setClaudeChatUrl] = useState(
+    "https://claude.ai/chat/48931e01-6102-3a4c-8889-890211f0190c"
+  );
+  const [claudeBusy, setClaudeBusy] = useState(false);
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
   const [findingTopics, setFindingTopics] = useState(false);
@@ -952,32 +956,82 @@ export function DashboardOverview({
               </div>
               {activeProject && clipsReady && (
                 <button
+                  disabled={claudeBusy}
                   onClick={async () => {
+                    setClaudeBusy(true);
                     try {
-                      setAutoMessage("Agent 7 exporting final MP4...");
-                      await api.renderVideo(activeProject.id, {
-                        resolution: "1080x1920",
-                        fps: 30,
-                        include_subtitles: true,
-                        bgm_volume: 0.18,
-                        use_images_as_fallback: false,
+                      setAutoMessage("Agent 7 uploading clips to Claude.ai & generating final video...");
+                      const exp = await api.claudeAssembleVideo(activeProject.id, {
+                        claude_chat_url:
+                          claudeChatUrl.trim() ||
+                          "https://claude.ai/chat/48931e01-6102-3a4c-8889-890211f0190c",
+                        timeout_seconds: 360,
+                        download_existing_only: false,
                       });
-                      setAutoMessage("Final video exported! Download ready below.");
+                      setAutoMessage(
+                        `Final video downloaded via Claude! Saved to: ${exp.output_file_path}`
+                      );
                       onRefresh();
                       loadAgentStatus();
                     } catch (err) {
                       setAutoMessage(
-                        err instanceof Error ? err.message : "Export failed"
+                        err instanceof Error ? err.message : "Claude Agent 7 export failed"
                       );
+                    } finally {
+                      setClaudeBusy(false);
                     }
                   }}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#6B8E23] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#5A781D]"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#6B8E23] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#5A781D] disabled:opacity-50"
                 >
                   <Film className="h-3.5 w-3.5" />
-                  Export Final
+                  {claudeBusy ? "Working..." : "Claude Export"}
                 </button>
               )}
             </div>
+
+            {activeProject && (
+              <div className="mt-3 space-y-2 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-2.5">
+                <input
+                  type="url"
+                  value={claudeChatUrl}
+                  onChange={(e) => setClaudeChatUrl(e.target.value)}
+                  placeholder="https://claude.ai/chat/..."
+                  className="w-full rounded-lg border border-[#DCE5C8] bg-white px-2.5 py-1.5 text-[11px] text-[#2C351B] outline-none focus:border-[#6B8E23]"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    disabled={claudeBusy}
+                    onClick={async () => {
+                      setClaudeBusy(true);
+                      try {
+                        setAutoMessage("Downloading latest MP4 from Claude.ai Outputs...");
+                        const exp = await api.claudeAssembleVideo(activeProject.id, {
+                          claude_chat_url:
+                            claudeChatUrl.trim() ||
+                            "https://claude.ai/chat/48931e01-6102-3a4c-8889-890211f0190c",
+                          download_existing_only: true,
+                        });
+                        setAutoMessage(
+                          `Downloaded Claude final MP4: ${exp.output_file_path}`
+                        );
+                        onRefresh();
+                        loadAgentStatus();
+                      } catch (err) {
+                        setAutoMessage(
+                          err instanceof Error ? err.message : "Download failed"
+                        );
+                      } finally {
+                        setClaudeBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3B4E1C] transition hover:bg-[#EEF3E3] disabled:opacity-50"
+                  >
+                    <Download className="h-3 w-3" />
+                    Download Latest Output
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 max-h-[260px] flex-1 space-y-2.5 overflow-y-auto pr-1">
               {exportJobs.length === 0 ? (
@@ -1011,6 +1065,11 @@ export function DashboardOverview({
                         controls
                         className="max-h-40 w-full rounded-lg border border-[#DCE5C8] bg-black"
                       />
+                    )}
+                    {exp.output_file_path && (
+                      <p className="truncate text-[10px] text-[#66734B]" title={exp.output_file_path}>
+                        Saved: {exp.output_file_path}
+                      </p>
                     )}
                     <div className="flex flex-wrap items-center gap-2">
                       {exp.output_file_path && (

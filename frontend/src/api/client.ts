@@ -194,6 +194,28 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  previewClaudePrompt: (projectId: number) =>
+    request<{
+      project_id: number;
+      claude_chat_url: string;
+      clip_files: string[];
+      prompt: string;
+    }>(`/api/exports/projects/${projectId}/claude-prompt`),
+
+  claudeAssembleVideo: (
+    projectId: number,
+    payload: {
+      claude_chat_url?: string;
+      timeout_seconds?: number;
+      download_existing_only?: boolean;
+    }
+  ) =>
+    request<ExportJob>(`/api/exports/projects/${projectId}/claude-assemble`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
   deleteExport: (exportId: number) =>
     request<void>(`/api/exports/${exportId}`, { method: "DELETE" }),
 

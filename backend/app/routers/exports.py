@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,8 +8,20 @@ from app.database import get_db
 from app.models import Asset, BulkVideoJob, ExportJob, Project, Scene
 from app.schemas import ExportJobRead, ExportRequest, FfmpegStatusResponse
 from app.services.ffmpeg_assembler import _resolve_media_disk_path, assemble_project_video, build_srt_content, check_ffmpeg
+from app.services.video_generation.claude_editor_client import (
+    DEFAULT_CLAUDE_CHAT_URL,
+    ClaudeEditorClient,
+    build_claude_editor_prompt,
+    collect_project_clip_files,
+)
 import json
 from app.config import settings
+
+
+class ClaudeAssembleRequest(BaseModel):
+    claude_chat_url: str = DEFAULT_CLAUDE_CHAT_URL
+    timeout_seconds: int = 360
+    download_existing_only: bool = False
 
 router = APIRouter(prefix="/api/exports", tags=["phase4-exports"])
 
@@ -135,6 +148,129 @@ def render_project_video(
     db.add(job)
     if job_status == "completed":
         project.status = "exported"
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def _get_project_clips_from_db(db: Session, project_id: int) -> list:
+    latest_video_job = db.scalars(
+        select(BulkVideoJob)
+        .where(BulkVideoJob.project_id == project_id)
+        .order_by(BulkVideoJob.created_at.desc())
+    ).first()
+    story_slug = latest_video_job.story_slug if latest_video_job else ""
+    scene_paths: list[str] = []
+    if latest_video_job:
+        try:
+            for item in json.loads(latest_video_job.scenes_state_json or "[]"):
+                ref = (item.get("local_video_path") or item.get("video_url") or "").strip()
+                if ref:
+                    scene_paths.append(ref)
+        except json.JSONDecodeError:
+            pass
+    return collect_project_clip_files(project_id, story_slug=story_slug, scene_paths=scene_paths)
+
+
+@router.get("/projects/{project_id}/claude-prompt")
+def preview_claude_editor_prompt(project_id: int, db: Session = Depends(get_db)) -> dict:
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    scenes = list(
+        db.scalars(
+            select(Scene).where(Scene.project_id == project_id).order_by(Scene.order_index.asc())
+        ).all()
+    )
+    clip_files = _get_project_clips_from_db(db, project_id)
+    scene_dicts = [
+        {
+            "order_index": s.order_index,
+            "story_phase": s.story_phase,
+            "title": s.title,
+            "duration_seconds": s.duration_seconds,
+            "speaker": s.speaker,
+            "dialogue_hindi": s.dialogue_hindi,
+            "narration_text": s.narration_text,
+        }
+        for s in scenes
+    ]
+    return {
+        "project_id": project_id,
+        "claude_chat_url": DEFAULT_CLAUDE_CHAT_URL,
+        "clip_files": [p.name for p in clip_files],
+        "prompt": build_claude_editor_prompt(
+            project_title=project.title,
+            script_text=project.script_text or "",
+            scenes=scene_dicts,
+            clip_files=clip_files,
+            language=project.language or "hi",
+        ),
+    }
+
+
+@router.post("/projects/{project_id}/claude-assemble", response_model=ExportJobRead, status_code=status.HTTP_201_CREATED)
+async def claude_assemble_project_video(
+    project_id: int,
+    payload: ClaudeAssembleRequest,
+    db: Session = Depends(get_db),
+) -> ExportJob:
+    """Agent 7: Upload Agent 5 clips to Claude.ai chat, submit cinematic editing prompt, and download final MP4."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    scenes = list(
+        db.scalars(
+            select(Scene).where(Scene.project_id == project_id).order_by(Scene.order_index.asc())
+        ).all()
+    )
+    clip_files = _get_project_clips_from_db(db, project_id)
+    scene_dicts = [
+        {
+            "order_index": s.order_index,
+            "story_phase": s.story_phase,
+            "title": s.title,
+            "duration_seconds": s.duration_seconds,
+            "speaker": s.speaker,
+            "dialogue_hindi": s.dialogue_hindi,
+            "narration_text": s.narration_text,
+        }
+        for s in scenes
+    ]
+
+    client = ClaudeEditorClient()
+    try:
+        res = await client.assemble_and_download(
+            project_id=project_id,
+            project_title=project.title,
+            script_text=project.script_text or "",
+            scenes=scene_dicts,
+            clip_files=clip_files,
+            language=project.language or "hi",
+            claude_chat_url=payload.claude_chat_url,
+            timeout_seconds=payload.timeout_seconds,
+            download_existing_only=payload.download_existing_only,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    job = ExportJob(
+        project_id=project_id,
+        status="completed",
+        resolution=res.verified_resolution or "1080x1920",
+        fps=30,
+        include_subtitles=False,
+        bgm_volume="0.2",
+        output_file_path=res.output_file_path,
+        subtitle_file_path="",
+        ffmpeg_command=f"claude_ai:{res.claude_chat_url} ({res.artifact_name})",
+        verified_duration_seconds=res.verified_duration_seconds,
+        verified_resolution=res.verified_resolution,
+        has_audio_stream=res.has_audio_stream,
+        error_message="",
+    )
+    db.add(job)
+    project.status = "exported"
     db.commit()
     db.refresh(job)
     return job
