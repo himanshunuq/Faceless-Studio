@@ -176,3 +176,31 @@ def test_p1_ffmpeg_quality_flags_and_real_media_qc(tmp_path: Path) -> None:
     assert "loudnorm=I=-16" in cmd_str
     assert probe_meta["verified_resolution"] == "1080x1920"
     assert probe_meta["has_audio_stream"] is True
+
+
+def test_image_prompt_strips_titles_and_meta_labels(monkeypatch) -> None:
+    from app.services.agents import ImagePromptAgent, _IMAGE_PROMPT_NO_TEXT_SUFFIX
+    from app.services.providers.gemini_service import shared_gemini_service
+
+    async def mock_none(agent_name: str, prompt: str):
+        return None, "offline"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", mock_none)
+
+    title = "Hanuma Jee Vs Ravan: असली विज्ञान जो कोई नहीं बताता"
+    fb = fallback_story_script_payload(title, "क्या सच में ऐसा हुआ?", "पौराणिक दृश्य", "hi", 60)
+    handoff = fb["handoff"]
+    handoff["characters"][0]["name"] = "विज़ुअल गाइड"
+    scenes = fallback_structured_storyboard(handoff, "3D cartoon, 9:16")
+    scenes[0]["visual_description"] = (
+        f"Bright golden sky battle for {title} (part 2/2) with Visual Guide lighting."
+    )
+
+    enriched, _ = asyncio.run(ImagePromptAgent().enrich_storyboard(scenes, handoff))
+    ip = enriched[0]["image_prompt"]
+    assert "विज़ुअल गाइड" not in ip
+    assert "visual guide" not in ip.lower()
+    assert "hanuma jee vs ravan" not in ip.lower()
+    assert "असली विज्ञान जो कोई नहीं बताता" not in ip
+    assert "(part 2/2)" not in ip.lower()
+    assert ip.endswith(_IMAGE_PROMPT_NO_TEXT_SUFFIX)

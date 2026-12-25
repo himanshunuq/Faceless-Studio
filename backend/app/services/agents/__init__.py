@@ -205,8 +205,8 @@ def _build_handoff_from_parsed(
         characters.append(
             StoryCharacter(
                 character_id="protagonist" if is_tuntun else "main_subject",
-                name="टुनटुन" if is_tuntun else story_title[:40],
-                visual_appearance="Cute 3D cartoon songbird in vibrant colors" if is_tuntun else f"Authentic visual subject for {story_title}",
+                name="टुनटुन" if is_tuntun else "Main subject",
+                visual_appearance="Cute 3D cartoon songbird in vibrant colors" if is_tuntun else "Expressive cinematic 3D cartoon subject matching the scene",
                 personality="Curious and kind" if is_tuntun else "Clear and engaging",
                 distinguishing_features="Expressive eyes" if is_tuntun else "Sharp detail and natural lighting",
             )
@@ -519,11 +519,60 @@ class ScenePlanningAgent:
         )
 
 
+_IMAGE_PROMPT_NO_TEXT_SUFFIX = (
+    "No text, no titles, no subtitles, no badges, no logos, no UI overlays, no watermarks."
+)
+
+_META_LABEL_PATTERNS = (
+    r"\(\s*part\s*\d+\s*/\s*\d+\s*\)",
+    r"\bpart\s*\d+\s*/\s*\d+\b",
+    r"विज़ुअल\s*गाइड",
+    r"\bvisual\s+guide\b",
+    r"\bsubscribe\b[^.,;]*",
+    r"असली\s*विज्ञान\s*जो\s*कोई\s*नहीं\s*बताता",
+)
+
+
+def _sanitize_image_prompt_text(text: str, story_title: str = "") -> str:
+    """
+    Strip video titles, subtitles, and meta-labels from image prompt fields so
+    image generators render only the pure visual scene with zero baked-in text.
+    """
+    out = str(text or "").strip()
+    if not out:
+        return ""
+
+    # Strip full story_title and colon/dash-separated sub-titles
+    candidates: list[str] = []
+    if (story_title or "").strip():
+        raw_title = story_title.strip()
+        candidates.append(raw_title)
+        for seg in re.split(r"[:|\-–—]", raw_title):
+            seg_clean = seg.strip()
+            if len(seg_clean) >= 4:
+                candidates.append(seg_clean)
+    for cand in sorted(set(candidates), key=len, reverse=True):
+        out = re.sub(re.escape(cand), "", out, flags=re.IGNORECASE)
+
+    for pat in _META_LABEL_PATTERNS:
+        out = re.sub(pat, "", out, flags=re.IGNORECASE)
+
+    # Tidy punctuation, empty prepositions, and spacing left by removals
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"\b(of|for|about)\s+(in|with|under|taking|takes)\b", r"\2", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bas\s+takes\b", "taking", out, flags=re.IGNORECASE)
+    out = re.sub(r"\s*:\s*(?=[.;,]|$)", "", out)
+    out = re.sub(r"\s{2,}", " ", out)
+    out = re.sub(r"\s+([.,;:])", r"\1", out)
+    return out.strip(" .,;:-")
+
+
 _BASE_NEGATIVE_PROMPT = (
     "no text, no watermark, no logo, no extra main character, "
-    "text, subtitles, logos, watermarks, signatures, blurry, low resolution, "
-    "extra wings, extra beaks, extra limbs, extra eyes, deformed anatomy, "
-    "inconsistent character colors, duplicate characters, cropped heads, missing body parts"
+    "no titles, no subtitles, no badges, no logos, no UI overlays, no watermarks, "
+    "text, titles, subtitles, badges, logos, UI overlays, watermarks, "
+    "signatures, blurry, low resolution, extra wings, extra beaks, extra limbs, extra eyes, "
+    "deformed anatomy, inconsistent character colors, duplicate characters, cropped heads, missing body parts"
 )
 
 
@@ -548,17 +597,25 @@ class ImagePromptAgent:
         )
 
     async def refine(self, scene_title: str, visual_description: str, character_desc: str, visual_style: str) -> tuple[dict[str, str], str]:
+        clean_vis = _sanitize_image_prompt_text(visual_description)
+        clean_char = _sanitize_image_prompt_text(character_desc)
         prompt = (
-            f"Refine an image-generation prompt (Meta AI / Muse AI) for scene '{scene_title}'.\n"
-            f"Visual: {visual_description}\nCharacter: {character_desc}\nStyle: {visual_style}\n"
+            f"Refine an image-generation prompt (Meta AI / Muse AI) for a pure visual scene.\n"
+            f"Visual: {clean_vis}\nCharacter: {clean_char}\nStyle: {visual_style}\n"
+            "STRICT: Do NOT include video titles, subtitles, meta-labels (like 'Visual Guide', 'विज़ुअल गाइड', '(part 2/2)'), or text instructions.\n"
+            f"End image_prompt with: {_IMAGE_PROMPT_NO_TEXT_SUFFIX}\n"
             "Return JSON with keys: image_prompt, negative_prompt, camera_angle, lighting_environment."
         )
         parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
         if isinstance(parsed, dict) and parsed.get("image_prompt"):
+            cleaned_prompt = _sanitize_image_prompt_text(str(parsed["image_prompt"]))
+            if _IMAGE_PROMPT_NO_TEXT_SUFFIX.lower() not in cleaned_prompt.lower():
+                cleaned_prompt = f"{cleaned_prompt}. {_IMAGE_PROMPT_NO_TEXT_SUFFIX}"
+            parsed["image_prompt"] = cleaned_prompt
             return parsed, "gemini"
         return (
             {
-                "image_prompt": f"{visual_style}, {character_desc}, {visual_description}, vertical 9:16, no text",
+                "image_prompt": f"{visual_style}, {clean_char}, {clean_vis}, vertical 9:16. {_IMAGE_PROMPT_NO_TEXT_SUFFIX}",
                 "negative_prompt": _BASE_NEGATIVE_PROMPT,
                 "camera_angle": "Dramatic close-up, 9:16 vertical",
                 "lighting_environment": "Volumetric studio lighting",
@@ -607,8 +664,11 @@ class ImagePromptAgent:
             for idx, sc in enumerate(scenes, start=1)
         ]
         prompt = (
-            f"Enrich single-frame visual storytelling composition and scene-specific negative terms for {len(scenes)} scenes.\n"
+            f"Enrich single-frame pure visual storytelling composition and scene-specific negative terms for {len(scenes)} scenes.\n"
             f"Style: {visual_style}, vertical {handoff_model.aspect_ratio}.\n"
+            "STRICT RULES:\n"
+            "1. Do NOT include any video titles, subtitles, or meta-labels (e.g. 'Visual Guide', 'विज़ुअल गाइड', '(part 1/2)', '(part 2/2)').\n"
+            "2. Describe only the pure visual scene: characters, physical actions, expressions, lighting, props, environment, and camera framing.\n"
             f"Scenes:\n{_json.dumps(compact_scenes, ensure_ascii=False, indent=2)}\n\n"
             "Return strict JSON array of objects (one per scene in order) with keys: "
             "order_index, frame_composition (concise English single-frame visual detail), extra_negatives (comma-separated string)."
@@ -633,51 +693,76 @@ class ImagePromptAgent:
             c_ids = list(updated.get("character_ids") or [])
             o_ids = list(updated.get("object_ids") or [])
 
-            # Deterministic Character Identity Lock (word-for-word identical across scenes)
-            locked_chars = [
-                f"{char_map[cid].name}: {char_map[cid].visual_appearance}, {char_map[cid].distinguishing_features}"
-                for cid in c_ids
-            ]
+            story_title = handoff_model.story_title or ""
 
-            # Deterministic Object Identity Lock (per-scene object state; never copy transformation_rules blindly)
+            # Deterministic Character Identity Lock (sanitized of titles/meta-labels)
+            locked_chars = []
+            for cid in c_ids:
+                c_name = _sanitize_image_prompt_text(char_map[cid].name, story_title)
+                c_app = _sanitize_image_prompt_text(char_map[cid].visual_appearance, story_title)
+                c_feat = _sanitize_image_prompt_text(char_map[cid].distinguishing_features, story_title)
+                parts_c = [x for x in (c_app, c_feat) if x]
+                if c_name and parts_c:
+                    locked_chars.append(f"{c_name}: {', '.join(parts_c)}")
+                elif parts_c:
+                    locked_chars.append(", ".join(parts_c))
+
+            # Deterministic Object Identity Lock (sanitized; never inject video titles or meta-labels)
             obj_start_state = str(updated.get("start_object_state") or "").strip().lower()
             obj_end_state = str(updated.get("end_object_state") or "").strip().lower()
             locked_objs = []
             if obj_start_state != "gone":
                 for oid in o_ids:
                     obj = obj_map[oid]
-                    desc = f"{obj.name}: {obj.size}, {obj.shape}, {obj.color}, {obj.texture}, {obj.visual_appearance}"
+                    o_name = _sanitize_image_prompt_text(obj.name, story_title)
+                    o_details = ", ".join(
+                        x for x in (
+                            _sanitize_image_prompt_text(obj.size, story_title),
+                            _sanitize_image_prompt_text(obj.shape, story_title),
+                            _sanitize_image_prompt_text(obj.color, story_title),
+                            _sanitize_image_prompt_text(obj.texture, story_title),
+                            _sanitize_image_prompt_text(obj.visual_appearance, story_title),
+                        ) if x
+                    )
+                    if not o_name and not o_details:
+                        continue
+                    desc = f"{o_name}: {o_details}" if (o_name and o_details) else (o_name or o_details)
                     if obj_start_state or obj_end_state:
                         desc += f" (state: {obj_start_state or 'present'} -> {obj_end_state or obj_start_state or 'present'})"
                     locked_objs.append(desc)
 
             extra = enrichment_by_order.get(order_idx, {})
-            frame_comp = str(extra.get("frame_composition") or "").strip()
+            frame_comp = _sanitize_image_prompt_text(str(extra.get("frame_composition") or ""), story_title)
 
             prompt_parts = [
                 f"{visual_style}, vertical {handoff_model.aspect_ratio}",
-                f"Shot: {updated.get('camera_angle', 'Medium Shot, 9:16 vertical')}",
-                f"Lighting: {updated.get('lighting_environment', 'Warm natural daylight')}",
+                f"Shot: {_sanitize_image_prompt_text(str(updated.get('camera_angle', 'Medium Shot, 9:16 vertical')), story_title)}",
+                f"Lighting: {_sanitize_image_prompt_text(str(updated.get('lighting_environment', 'Warm natural daylight')), story_title)}",
             ]
             if locked_chars:
                 prompt_parts.append("Characters: " + "; ".join(locked_chars))
             if locked_objs:
                 prompt_parts.append("Objects: " + "; ".join(locked_objs))
             elif obj_start_state == "gone":
-                prompt_parts.append("Object State: No story object present (character has no object/bone).")
-            if updated.get("character_actions"):
-                prompt_parts.append(f"Action & Expression: {updated['character_actions']}")
-            if updated.get("object_position"):
-                prompt_parts.append(f"Object Placement: {updated['object_position']}")
-            if updated.get("foreground_background"):
-                prompt_parts.append(f"Composition: {updated['foreground_background']}")
-            if updated.get("visual_description"):
-                prompt_parts.append(f"Scene: {updated['visual_description']}")
+                prompt_parts.append("Object State: No story object present.")
+            clean_actions = _sanitize_image_prompt_text(str(updated.get("character_actions") or ""), story_title)
+            if clean_actions:
+                prompt_parts.append(f"Action & Expression: {clean_actions}")
+            clean_obj_pos = _sanitize_image_prompt_text(str(updated.get("object_position") or ""), story_title)
+            if clean_obj_pos:
+                prompt_parts.append(f"Object Placement: {clean_obj_pos}")
+            clean_fg_bg = _sanitize_image_prompt_text(str(updated.get("foreground_background") or ""), story_title)
+            if clean_fg_bg:
+                prompt_parts.append(f"Composition: {clean_fg_bg}")
+            clean_vis_desc = _sanitize_image_prompt_text(str(updated.get("visual_description") or ""), story_title)
+            if clean_vis_desc:
+                prompt_parts.append(f"Scene: {clean_vis_desc}")
             if frame_comp:
                 prompt_parts.append(f"Detail: {frame_comp}")
+            prompt_parts.append(_IMAGE_PROMPT_NO_TEXT_SUFFIX)
 
             updated["character_reference_sheet_prompt"] = ref_sheet_prompt
-            updated["image_prompt"] = ". ".join(prompt_parts)
+            updated["image_prompt"] = ". ".join(p.rstrip(".") for p in prompt_parts if p).rstrip(".") + "."
 
             # Deterministic Scene-Aware Negative Prompt
             absent_exclusions = [

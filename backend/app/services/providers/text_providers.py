@@ -325,8 +325,8 @@ def fallback_story_script_payload(
         characters = [
             {
                 "character_id": "presenter",
-                "name": "विज़ुअल गाइड",
-                "visual_appearance": "Clean cinematic hands / studio visual focus matching the topic",
+                "name": "Main presenter",
+                "visual_appearance": "Clean cinematic hands and expressive visual focus matching the scene",
                 "personality": "Clear, curious, engaging",
                 "distinguishing_features": "Consistent warm studio lighting",
             }
@@ -334,13 +334,13 @@ def fallback_story_script_payload(
         objects = [
             {
                 "object_id": "main_subject",
-                "name": clean_title,
+                "name": "Primary scene object",
                 "size": "Center-frame hero scale",
-                "shape": "Authentic to topic",
+                "shape": "Authentic to scene",
                 "color": "Rich natural tones",
                 "texture": "Detailed high-resolution surface",
-                "visual_appearance": f"Authentic visual representation of {clean_title}",
-                "transformation_rules": f"Progresses step-by-step from raw stage to finished {clean_title}",
+                "visual_appearance": "Authentic detailed physical prop in natural lighting",
+                "transformation_rules": "Progresses naturally across consecutive scenes",
             }
         ]
         script_text = "\n".join(f"[{p['phase_name']}] {p['narration']}" for p in phases)

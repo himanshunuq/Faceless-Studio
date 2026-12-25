@@ -252,7 +252,7 @@ class MetaAiClient:
             page = session.page
 
             await page.goto(META_AI_URL, wait_until="domcontentloaded", timeout=25000)
-            await page.wait_for_timeout(2500)
+            await page.wait_for_timeout(4500)
 
             # Locate visible prompt input
             prompt_loc = None
@@ -277,13 +277,21 @@ class MetaAiClient:
                     error_message="Meta AI prompt input not found. Ensure the automation profile is signed in.",
                 )
 
-            # Snapshot existing large image srcs before submission
+            # Snapshot ALL existing image srcs/currentSrcs AFTER page settles
+            # so lazy-loaded previous-project images (e.g. old Scene 1) are never mistaken for new outputs.
             existing_srcs: set[str] = set()
             imgs_before = page.locator("img")
             for i in range(await imgs_before.count()):
-                src = await imgs_before.nth(i).get_attribute("src")
+                el = imgs_before.nth(i)
+                src = await el.get_attribute("src") or ""
                 if src:
                     existing_srcs.add(src)
+                try:
+                    csrc = await el.evaluate("e => e.currentSrc || ''")
+                    if isinstance(csrc, str) and csrc:
+                        existing_srcs.add(csrc)
+                except Exception:
+                    pass
 
             # Enter prompt and submit
             await prompt_loc.click()
@@ -320,13 +328,19 @@ class MetaAiClient:
                 for i in range(count - 1, -1, -1):
                     img = imgs_now.nth(i)
                     src = await img.get_attribute("src") or ""
-                    if not src or src in existing_srcs:
+                    try:
+                        csrc_raw = await img.evaluate("e => e.currentSrc || ''")
+                        csrc = csrc_raw if isinstance(csrc_raw, str) else ""
+                    except Exception:
+                        csrc = ""
+                    candidate = src or csrc
+                    if not candidate or candidate in existing_srcs or (csrc and csrc in existing_srcs):
                         continue
                     dims = await img.evaluate(
                         "el => ({w: el.naturalWidth || 0, h: el.naturalHeight || 0})"
                     )
                     if dims["w"] >= 256 and dims["h"] >= 256:
-                        new_img_src = src
+                        new_img_src = candidate
                         break
                 if new_img_src:
                     break
