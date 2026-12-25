@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, Sparkles } from "lucide-react";
+import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
   BulkImageJob,
@@ -7,6 +7,7 @@ import type {
   DashboardStats,
   OrchestrationJob,
   Project,
+  TopicIdea,
 } from "../types/studio";
 import { StatusBadge } from "../components/StatusBadge";
 
@@ -43,12 +44,15 @@ export function DashboardOverview({
   const [imageJob, setImageJob] = useState<BulkImageJob | null>(null);
   const [videoJob, setVideoJob] = useState<BulkVideoJob | null>(null);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
-  const [autoTopic, setAutoTopic] = useState("TunTunToli: ईमानदार चिड़िया और जादुई सुनहरा फल");
+  const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
     "https://flow.google.com/project/fea41f91-6d18-4c75-a1c8-4251dbddd470"
   );
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
+  const [findingTopics, setFindingTopics] = useState(false);
+  const [topicQueue, setTopicQueue] = useState<TopicIdea[]>([]);
+  const [topicIndex, setTopicIndex] = useState(0);
   const [autoMessage, setAutoMessage] = useState("");
 
   const activeProject =
@@ -218,13 +222,49 @@ export function DashboardOverview({
   const generatedVideos = videoJob?.scenes ?? [];
   const projectDisplayTitle = activeProject?.title || "No Active Project";
 
-  async function handleAutoStart() {
+  const currentIdea = topicQueue[topicIndex] ?? null;
+
+  async function handleFindTopic() {
     if (!autoTopic.trim()) return;
+    setFindingTopics(true);
+    setAutoMessage("Agent 1 researching topics...");
+    try {
+      const res = await api.researchTopics({
+        niche: autoTopic.trim(),
+        language: "hi",
+        platform_target: "youtube_shorts",
+        count: 5,
+      });
+      setTopicQueue(res.ideas || []);
+      setTopicIndex(0);
+      setAutoMessage(
+        res.ideas?.length
+          ? "Agent 1 found a topic! Review below: Approve & Proceed or Reject for Next Topic."
+          : "No topics returned. Try a different niche."
+      );
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Agent 1 topic research failed");
+    } finally {
+      setFindingTopics(false);
+    }
+  }
+
+  async function handleRejectNextTopic() {
+    if (topicIndex + 1 < topicQueue.length) {
+      setTopicIndex(topicIndex + 1);
+      return;
+    }
+    await handleFindTopic();
+  }
+
+  async function handleAutoStart(approvedTopic?: string) {
+    const finalTopic = (approvedTopic || currentIdea?.title || autoTopic).trim();
+    if (!finalTopic) return;
     setAutoStarting(true);
-    setAutoMessage("Running Agents 1–6 (Research, Script, Scenes, Prompts, QC)...");
+    setAutoMessage("Running Agents 2–6 (Script, Scenes, Prompts, QC)...");
     try {
       const orch = await api.runOrchestration({
-        topic: autoTopic.trim(),
+        topic: finalTopic,
         language: "hi",
         platform_target: "youtube_shorts",
         target_duration_seconds: 45,
@@ -237,28 +277,61 @@ export function DashboardOverview({
         setAutoMessage("Starting Agent 4 (Meta AI Bulk Image Generation)...");
         const imgJob = await api.startBulkImageGeneration({
           project_id: orch.project_id,
-          story_title: autoTopic.trim(),
+          story_title: finalTopic,
           max_retries: 1,
           timeout_seconds: 60,
         });
         setImageJob(imgJob);
       }
 
-      if (autoFlowUrl.trim()) {
-        setAutoMessage(
-          autoRunImages
-            ? "Agents 1–6 & Meta AI started! Once images finish, click Generate Videos in Storyboard."
-            : "Agents 1–6 done! Starting Agent 5..."
-        );
-      } else {
-        setAutoMessage("Auto pipeline started! Watch live progress below.");
-      }
+      setAutoMessage("Approved & started! Watch live Agents 1–7 progress below.");
       setShowAutoPanel(false);
+      setTopicQueue([]);
+      setTopicIndex(0);
       await loadAgentStatus();
     } catch (err) {
-      setAutoMessage(err instanceof Error ? err.message : "Failed to auto-start pipeline");
+      setAutoMessage(err instanceof Error ? err.message : "Failed to start pipeline");
     } finally {
       setAutoStarting(false);
+    }
+  }
+
+  async function handleDeleteFolder(mediaKind: "images" | "videos") {
+    if (!activeProject) return;
+    if (!window.confirm(`Delete all ${mediaKind} for "${activeProject.title}"?`)) return;
+    try {
+      await api.deleteProjectMediaFolder(activeProject.id, mediaKind);
+      await loadAgentStatus();
+      setAutoMessage(`Deleted ${mediaKind} folder for ${activeProject.title}.`);
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : `Failed to delete ${mediaKind} folder`);
+    }
+  }
+
+  async function handleDeleteProject(e: React.MouseEvent, proj: Project) {
+    e.stopPropagation();
+    if (!window.confirm(`Delete project "${proj.title}" and all its folders?`)) return;
+    try {
+      await api.deleteProject(proj.id);
+      await onRefresh();
+      await loadAgentStatus();
+      setAutoMessage(`Deleted project "${proj.title}".`);
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to delete project");
+    }
+  }
+
+  async function handleClearAll() {
+    if (!window.confirm("Fully clear ALL projects, scenes, images, and videos? This cannot be undone.")) return;
+    try {
+      await api.clearAllStudioData();
+      setOrchJob(null);
+      setImageJob(null);
+      setVideoJob(null);
+      await onRefresh();
+      setAutoMessage("All studio projects and media folders have been cleared.");
+    } catch (err) {
+      setAutoMessage(err instanceof Error ? err.message : "Failed to clear all data");
     }
   }
 
@@ -290,6 +363,13 @@ export function DashboardOverview({
             <Plus className="h-4 w-4" />
             New Video Project
           </button>
+          <button
+            onClick={handleClearAll}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-700 transition hover:bg-rose-100"
+          >
+            <Trash2 className="h-4 w-4" />
+            Clear All
+          </button>
         </div>
       </div>
 
@@ -303,7 +383,7 @@ export function DashboardOverview({
         <section className="space-y-3 rounded-2xl border border-[#FACC15] bg-[#FEFCE8] p-5 shadow-sm">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#2C351B]">
-              One-Click Full Studio Auto Start
+              Step 1: Agent 1 Topic Review → Step 2: Proceed with Agents 2–6
             </h2>
             <button
               onClick={() => setShowAutoPanel(false)}
@@ -315,19 +395,19 @@ export function DashboardOverview({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#4A5E27]">
-                Story Topic / Title
+                Niche / Story Idea for Agent 1
               </label>
               <input
                 type="text"
                 value={autoTopic}
                 onChange={(e) => setAutoTopic(e.target.value)}
-                placeholder="Enter story topic..."
+                placeholder="Enter niche or story topic..."
                 className="w-full rounded-xl border border-[#CED9B8] bg-white px-3 py-2 text-sm text-[#2C351B] focus:border-[#6B8E23] focus:outline-none"
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#4A5E27]">
-                Google Flow Project URL (Optional)
+                Google Flow Project URL
               </label>
               <input
                 type="text"
@@ -338,6 +418,7 @@ export function DashboardOverview({
               />
             </div>
           </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-[#3B4E1C]">
               <input
@@ -346,26 +427,62 @@ export function DashboardOverview({
                 onChange={(e) => setAutoRunImages(e.target.checked)}
                 className="h-4 w-4 rounded border-[#6B8E23] text-[#6B8E23]"
               />
-              Automatically start Meta AI Image Generation (Agent 4)
+              Automatically start Meta AI Image Generation (Agent 4) after approval
             </label>
             <button
-              onClick={handleAutoStart}
-              disabled={autoStarting || !autoTopic.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#6B8E23] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#5A781D] disabled:opacity-50"
+              onClick={handleFindTopic}
+              disabled={findingTopics || !autoTopic.trim()}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#6B8E23] bg-white px-4 py-2 text-sm font-semibold text-[#3B4E1C] shadow-sm transition hover:bg-[#EDF4DF] disabled:opacity-50"
             >
-              {autoStarting ? (
+              {findingTopics ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Starting...
+                  Finding Topic...
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  Start Full Pipeline Now
+                  Find Topic (Agent 1)
                 </>
               )}
             </button>
           </div>
+
+          {currentIdea && (
+            <div className="space-y-3 rounded-xl border border-[#B6CE8A] bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="rounded-full bg-[#FEF08A] px-2 py-0.5 text-[10px] font-bold uppercase text-[#5C4800]">
+                    Agent 1 Suggestion {topicIndex + 1}/{topicQueue.length}
+                  </span>
+                  <h3 className="mt-1.5 text-sm font-bold text-[#2C351B]">
+                    {currentIdea.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-[#586342]">
+                    Hook: {currentIdea.hook_question}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => handleAutoStart(currentIdea.title)}
+                  disabled={autoStarting}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#6B8E23] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5A781D] disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {autoStarting ? "Starting Agents 2–6..." : "Approve & Proceed (Agents 2–6)"}
+                </button>
+                <button
+                  onClick={handleRejectNextTopic}
+                  disabled={findingTopics || autoStarting}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Reject & Suggest Next Topic
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -489,13 +606,22 @@ export function DashboardOverview({
                 </p>
               </div>
               {activeProject && (
-                <button
-                  onClick={() => onOpenSceneFolder(activeProject.id)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#EDF4DF] px-3 py-1.5 text-xs font-semibold text-[#3B4E1C] transition hover:bg-[#DCE7C5]"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Open Folder
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    onClick={() => onOpenSceneFolder(activeProject.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#EDF4DF] px-3 py-1.5 text-xs font-semibold text-[#3B4E1C] transition hover:bg-[#DCE7C5]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Open
+                  </button>
+                  <button
+                    onClick={() => handleDeleteFolder("images")}
+                    title="Delete Images Folder"
+                    className="inline-flex items-center rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               )}
             </div>
 
@@ -562,13 +688,22 @@ export function DashboardOverview({
                 </p>
               </div>
               {activeProject && (
-                <button
-                  onClick={() => onOpenSceneFolder(activeProject.id)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#FEF9C3] px-3 py-1.5 text-xs font-semibold text-[#5C4800] transition hover:bg-[#FDE047]"
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  Open Videos
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    onClick={() => onOpenSceneFolder(activeProject.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#FEF9C3] px-3 py-1.5 text-xs font-semibold text-[#5C4800] transition hover:bg-[#FDE047]"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    Open
+                  </button>
+                  <button
+                    onClick={() => handleDeleteFolder("videos")}
+                    title="Delete Videos Folder"
+                    className="inline-flex items-center rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               )}
             </div>
 
@@ -653,9 +788,18 @@ export function DashboardOverview({
                     {p.topic}
                   </p>
                 </div>
-                <span className="rounded-lg bg-[#F3F6EC] px-2.5 py-1 text-xs font-medium uppercase text-[#586342]">
-                  {p.language}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-lg bg-[#F3F6EC] px-2.5 py-1 text-xs font-medium uppercase text-[#586342]">
+                    {p.language}
+                  </span>
+                  <button
+                    onClick={(e) => handleDeleteProject(e, p)}
+                    title="Delete Project & Folders"
+                    className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))
           )}

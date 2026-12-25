@@ -64,6 +64,19 @@ export const api = {
   deleteProject: (id: number) =>
     request<void>(`/api/projects/${id}`, { method: "DELETE" }),
 
+  deleteProjectMediaFolder: (projectId: number, mediaKind: "images" | "videos") =>
+    request<{ status: string; media_kind: string }>(
+      `/api/projects/${projectId}/media/${mediaKind}`,
+      { method: "DELETE" }
+    ),
+
+  clearAllStudioData: () =>
+    request<{ status: string }>("/api/projects/clear-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    }),
+
   listScenes: (projectId: number) =>
     request<Scene[]>(`/api/projects/${projectId}/scenes`),
 
