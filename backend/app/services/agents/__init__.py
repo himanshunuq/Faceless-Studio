@@ -201,13 +201,14 @@ def _build_handoff_from_parsed(
                 )
             )
     if not characters:
+        is_tuntun = any(tok in story_title.lower() for tok in ("tuntun", "टुनटुन", "chidiya", "चिड़िया"))
         characters.append(
             StoryCharacter(
-                character_id="protagonist",
-                name="टुनटुन",
-                visual_appearance="Cute 3D cartoon songbird in vibrant colors",
-                personality="Curious and kind",
-                distinguishing_features="Expressive eyes",
+                character_id="protagonist" if is_tuntun else "main_subject",
+                name="टुनटुन" if is_tuntun else story_title[:40],
+                visual_appearance="Cute 3D cartoon songbird in vibrant colors" if is_tuntun else f"Authentic visual subject for {story_title}",
+                personality="Curious and kind" if is_tuntun else "Clear and engaging",
+                distinguishing_features="Expressive eyes" if is_tuntun else "Sharp detail and natural lighting",
             )
         )
 

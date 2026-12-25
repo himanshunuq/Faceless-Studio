@@ -175,6 +175,11 @@ def fallback_topic_ideas(niche: str, language: str, count: int) -> list[TopicIde
     return ideas
 
 
+def _is_tuntun_story_topic(text: str) -> bool:
+    low = (text or "").lower()
+    return any(tok in low for tok in ("tuntun", "टुनटुन", "chidiya", "चिड़िया", "kauwa", "कौवा", "bird", "crow"))
+
+
 def build_script_prompt(
     topic: str,
     language: str,
@@ -186,24 +191,26 @@ def build_script_prompt(
     suggested_phases: list[str] | None = None,
 ) -> str:
     phases_str = ", ".join(suggested_phases) if suggested_phases else "DECLARE, ASSESSMENT, ISOLATE, PROCESS, BUILD, REVEAL"
+    is_story = _is_tuntun_story_topic(f"{topic} {topic_title} {topic_angle}")
+    style_guidance = (
+        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for a 35-42s voiceover.\n"
+        "- Use Devanagari script for all character names in Hindi scripts (e.g., टुनटुन, कालू कौवा — never Roman script inside Hindi prose).\n"
+        "- Follow clear cause-effect across all 6 labeled phases with NO character teleportation.\n"
+        if is_story
+        else f"- Stay 100% focused on the exact topic '{topic_title or topic}'. Do NOT invent unrelated birds, crows, or forest stories.\n"
+        "- Write natural spoken narration in the requested language explaining and visualizing every step/concept of this exact topic across all 6 phases.\n"
+        "- Define visual subjects/objects in `objects` and `characters` that genuinely belong to this exact topic.\n"
+    )
     return (
-        f"Write a {duration_seconds}-second faceless Hindi/English short-video script in language='{language}' (tone={tone}).\n"
+        f"Write a {duration_seconds}-second faceless short-video script in language='{language}' (tone={tone}).\n"
         f"Topic Title: {topic_title or topic}\n"
         f"Hook Question: {topic}\n"
-        f"Story Concept / Emotional Angle: {topic_angle or 'Engaging short story'}\n"
+        f"Concept / Angle: {topic_angle or 'Engaging visual short'}\n"
         f"Required 6 Phases: {phases_str}\n"
-        "Storytelling Requirements:\n"
-        "- Write a genuine, engaging cartoon/narrative story in natural spoken Hindi suitable for a 35-42s voiceover, NOT a generic science/system explainer.\n"
-        "- Use Devanagari script for all character names in Hindi scripts (e.g., टुनटुन, कालू कौवा — never Roman script inside Hindi prose).\n"
-        "- Follow clear cause-effect across all 6 labeled phases with NO character teleportation:\n"
-        "  [DECLARE]: Strong curiosity hook + protagonist discovers the mysterious object alone (antagonist does NOT already know about it).\n"
-        "  [ASSESSMENT]: Protagonist examines the object WITHOUT solving the mystery too early (e.g., suspects it may be a golden egg while noticing subtle clues like unusual texture or sweet scent).\n"
-        "  [ISOLATE]: Antagonist secretly watches, steals it when protagonist is away, and speaks a funny Hindi line.\n"
-        "  [PROCESS]: Protagonist discovers it missing, finds physical clues (e.g., black feathers, scent trail), and actively tracks the antagonist.\n"
-        "  [BUILD]: Gradual, visually logical reveal/transformation of the same object in sunlight (never swap it for an unrelated object).\n"
-        "  [REVEAL]: Protagonist arrives via the trail; humorous reaction from antagonist + memorable closing line from protagonist; warm, funny payoff.\n"
+        "Requirements:\n"
+        f"{style_guidance}"
         "- Strictly FORBID textbook endings ('नैतिक सीख:') and channel-subscription sentences ('जुड़े रहिए', 'subscribe') inside script_text.\n"
-        "- SEO metadata MUST match the actual story and channel brand (no unrelated #ScienceInHindi or #HowItWorks tags).\n"
+        "- SEO metadata MUST match the actual topic.\n"
         f"Extra instructions: {custom or 'None'}.\n"
         "Return strict JSON object with keys:\n"
         "  story_title (string), target_duration_seconds (int, sum of phase durations), language (string), aspect_ratio ('9:16'),\n"
@@ -221,7 +228,98 @@ def fallback_story_script_payload(
     language: str,
     target_duration_seconds: int = 38,
 ) -> dict:
-    """Story-preserving fallback when Gemini fails, keeping characters, objects, and structured handoff intact."""
+    """Topic-aware fallback when Gemini fails; uses TunTunToli bird story only for TunTunToli topics."""
+    is_tuntun = _is_tuntun_story_topic(f"{title} {hook_question} {angle}")
+    if language.startswith("hi") and not is_tuntun:
+        clean_title = (title or hook_question or "Topic").strip()
+        phases = [
+            {
+                "phase_name": "DECLARE",
+                "narration": f"{hook_question} आइए देखते हैं {clean_title} के पीछे की असली प्रक्रिया।",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": f"Dramatic vertical 9:16 opening hook showcasing {clean_title} in crisp studio lighting.",
+                "story_purpose": "Opening curiosity hook",
+            },
+            {
+                "phase_name": "ASSESSMENT",
+                "narration": f"सबसे पहले {clean_title} के मुख्य कच्चे हिस्से और शुरुआती रूप को ध्यान से देखा जाता है।",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": f"Close-up inspection of raw materials and initial stage of {clean_title}.",
+                "story_purpose": "Establish core ingredients/elements",
+            },
+            {
+                "phase_name": "ISOLATE",
+                "narration": f"यहीं पर सबसे ज़रूरी स्टेप आता है—{clean_title} के हर हिस्से को अलग करके तैयार किया जाता है।",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": f"Isolated macro view of key transformation step in {clean_title}.",
+                "story_purpose": "Highlight critical step",
+            },
+            {
+                "phase_name": "PROCESS",
+                "narration": f"अब तापमान, समय और सटीक प्रक्रिया से {clean_title} का असली बदलाव शुरू होता है।",
+                "dialogues": [],
+                "duration_seconds": 7,
+                "visual_description": f"Dynamic transformation sequence showing {clean_title} in active production/process.",
+                "story_purpose": "Core transformation process",
+            },
+            {
+                "phase_name": "BUILD",
+                "narration": f"धीरे-धीरे सारा मिश्रण और ढांचा एक साथ जुड़कर {clean_title} का फाइनल रूप लेने लगता है।",
+                "dialogues": [],
+                "duration_seconds": 7,
+                "visual_description": f"Building anticipation as {clean_title} takes its polished final form.",
+                "story_purpose": "Build toward final result",
+            },
+            {
+                "phase_name": "REVEAL",
+                "narration": f"और इस तरह तैयार होता है शानदार {clean_title}—एकदम परफेक्ट और हैरान करने वाला नतीजा!",
+                "dialogues": [],
+                "duration_seconds": 6,
+                "visual_description": f"Final hero reveal of {clean_title} in rich cinematic lighting, 9:16 vertical.",
+                "story_purpose": "Final reveal payoff",
+            },
+        ]
+        characters = [
+            {
+                "character_id": "presenter",
+                "name": "विज़ुअल गाइड",
+                "visual_appearance": "Clean cinematic hands / studio visual focus matching the topic",
+                "personality": "Clear, curious, engaging",
+                "distinguishing_features": "Consistent warm studio lighting",
+            }
+        ]
+        objects = [
+            {
+                "object_id": "main_subject",
+                "name": clean_title,
+                "size": "Center-frame hero scale",
+                "shape": "Authentic to topic",
+                "color": "Rich natural tones",
+                "texture": "Detailed high-resolution surface",
+                "visual_appearance": f"Authentic visual representation of {clean_title}",
+                "transformation_rules": f"Progresses step-by-step from raw stage to finished {clean_title}",
+            }
+        ]
+        script_text = "\n".join(f"[{p['phase_name']}] {p['narration']}" for p in phases)
+        return {
+            "script_text": script_text,
+            "seo_title": f"{clean_title} | #Shorts",
+            "seo_description": f"{clean_title} — {hook_question}",
+            "hashtags": "#Shorts #HindiFacts #Explained",
+            "tags": f"{clean_title}, hindi shorts, explained",
+            "handoff": {
+                "story_title": clean_title,
+                "target_duration_seconds": sum(p["duration_seconds"] for p in phases),
+                "language": language,
+                "aspect_ratio": "9:16",
+                "phases": phases,
+                "characters": characters,
+                "objects": objects,
+            },
+        }
     if language.startswith("hi"):
         phases = [
             {
