@@ -92,6 +92,77 @@ async def _run_with_transient_retry(
 class MasterOrchestrator:
     """Centralized 6-agent pipeline orchestrator with persistence, retry, and resume."""
 
+    async def start_from_approved_script(
+        self,
+        project: Project,
+        draft: object,
+        db: Session,
+        auto_start_images: bool = False,
+    ) -> OrchestrationJobRead:
+        """
+        Mode B ('my_own_script') routing:
+        Uses the exact frozen approved ScriptDraft as source of truth.
+        Marks 'research' as bypassed and 'script' as completed from the approved draft,
+        then executes Agents 3 -> 4 -> 5 -> 6 directly without rewriting the story.
+        """
+        from app.services.agents.script_intake import build_handoff_from_approved_script
+
+        version_id = str(getattr(draft, "version_id", ""))
+        approved_script = str(getattr(draft, "approved_script", "") or getattr(draft, "revised_script", ""))
+        draft_id = getattr(draft, "id", None)
+        content_type = str(getattr(draft, "content_type", "moral_story"))
+
+        if not approved_script.strip():
+            raise HTTPException(status_code=400, detail="Approved script content is empty.")
+
+        handoff_dict = build_handoff_from_approved_script(
+            approved_script,
+            title=project.title,
+            language=project.language or "hindi",
+            target_duration_seconds=project.target_duration_seconds or 60,
+        )
+        handoff_model = StoryHandoffPayload.model_validate(handoff_dict)
+
+        project.script_text = approved_script
+        project.hook_line = handoff_model.hook_line
+        project.seekh = handoff_model.seekh
+        project.story_handoff_json = handoff_model.model_dump_json()
+
+        statuses = _init_stage_statuses()
+        statuses["research"] = {
+            "status": "completed",
+            "source": "bypassed_my_own_script",
+            "attempts": 0,
+            "error": "",
+        }
+        statuses["script"] = {
+            "status": "completed",
+            "source": f"approved_draft:{version_id}",
+            "attempts": 1,
+            "error": "",
+        }
+
+        job = OrchestrationJob(
+            project_id=project.id,
+            topic_input=project.topic or project.title,
+            language=project.language or "hindi",
+            platform_target=project.platform_target or "youtube_shorts",
+            target_duration_seconds=handoff_model.target_duration_seconds,
+            audio_mode=project.audio_mode or "narrator",
+            input_mode="my_own_script",
+            content_type=content_type,
+            approved_script_version_id=version_id,
+            script_draft_id=draft_id,
+            status="running",
+            current_stage="storyboard",
+            stage_statuses_json=json.dumps(statuses),
+            selected_idea_json=json.dumps({"title": project.title, "source": f"approved_draft:{version_id}"}, ensure_ascii=False),
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return await self._execute_from_current_state(job, project, db, "", auto_start_images=auto_start_images)
+
     async def start_pipeline(
         self,
         payload: OrchestrateRequest,

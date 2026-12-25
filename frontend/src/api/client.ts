@@ -20,6 +20,32 @@ import type {
   VideoRetryApprovalChallenge,
 } from "../types/studio";
 
+export interface ScriptDraftItem {
+  id: number;
+  project_id: number;
+  orchestration_job_id: number | null;
+  version: number;
+  version_id: string;
+  input_mode: "topic" | "my_own_script";
+  content_type: string;
+  original_input: string;
+  analysis: Record<string, unknown>;
+  improvement_report: Record<string, unknown>;
+  revised_script: string;
+  change_request_notes: string;
+  approval_status:
+    | "draft"
+    | "awaiting_approval"
+    | "changes_requested"
+    | "approved"
+    | "processing";
+  approved_script: string;
+  approved_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  provider_used?: string;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, options);
   if (!res.ok) {
@@ -435,6 +461,55 @@ export const api = {
     }),
 
   getProviderStatus: () => request<ProviderStatus>("/api/ai/provider-status"),
+
+  listScriptDrafts: (projectId: number) =>
+    request<ScriptDraftItem[]>(`/api/script-intake/projects/${projectId}/drafts`),
+
+  analyzeScriptIntake: (
+    projectId: number,
+    payload: {
+      original_input: string;
+      input_mode: "topic" | "my_own_script";
+      content_type: string;
+      language?: string;
+    }
+  ) =>
+    request<ScriptDraftItem>(`/api/script-intake/projects/${projectId}/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  requestScriptChanges: (draftId: number, changeNotes: string) =>
+    request<ScriptDraftItem>(`/api/script-intake/drafts/${draftId}/request-changes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ change_notes: changeNotes }),
+    }),
+
+  regenerateScriptDraft: (draftId: number) =>
+    request<ScriptDraftItem>(`/api/script-intake/drafts/${draftId}/regenerate`, {
+      method: "POST",
+    }),
+
+  editScriptDraft: (draftId: number, revisedScript: string) =>
+    request<ScriptDraftItem>(`/api/script-intake/drafts/${draftId}/edit`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revised_script: revisedScript }),
+    }),
+
+  approveScriptDraft: (draftId: number) =>
+    request<ScriptDraftItem>(`/api/script-intake/drafts/${draftId}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    }),
+
+  startProductionFromApprovedScript: (projectId: number) =>
+    request<OrchestrationJob>(`/api/script-intake/projects/${projectId}/start-production`, {
+      method: "POST",
+    }),
 
   researchTopics: (payload: {
     niche: string;

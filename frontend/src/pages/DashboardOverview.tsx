@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Clock, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
+import { Agent1IntakeSection } from "../components/Agent1IntakeSection";
 import type {
   BulkAudioJob,
   BulkImageJob,
@@ -482,6 +483,25 @@ export function DashboardOverview({
         <div className="rounded-xl border border-[#B6CE8A] bg-[#EDF4DF] px-4 py-2.5 text-xs font-medium text-[#3B4E1C]">
           {autoMessage}
         </div>
+      )}
+
+      {activeProject ? (
+        <Agent1IntakeSection
+          project={activeProject}
+          onApproved={() => {
+            onRefresh();
+            loadAgentStatus();
+          }}
+        />
+      ) : (
+        <section className="rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-bold text-[#2C351B]">
+            Agent 1 — Two-Mode Script Intake &amp; Approval Gate
+          </h2>
+          <p className="mt-1 text-xs text-[#66734B]">
+            Create a project using <strong>New Project</strong> above (or start Auto Pipeline) to paste your own rough script or research a topic.
+          </p>
+        </section>
       )}
 
       {orchJob?.stage_statuses?.script?.source?.startsWith("fallback") && (
