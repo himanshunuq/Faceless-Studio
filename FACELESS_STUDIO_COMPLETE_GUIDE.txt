@@ -1,0 +1,480 @@
+================================================================================
+TUNTUNTOLI FACELESS-STUDIO — COMPLETE SYSTEM & WORKFLOW GUIDE
+================================================================================
+Last Updated : 2026-12-26
+Branch / HEAD: main (c70dc5c)
+Repository   : https://github.com/himanshunuq/Faceless-Studio.git
+Project Root : /Users/himanshushekhar/Downloads/chormeDownload/Faceless-Studio
+
+--------------------------------------------------------------------------------
+1. SYSTEM OVERVIEW
+--------------------------------------------------------------------------------
+Faceless-Studio is an end-to-end, credit-safe AI video production studio built
+for creating vertical 9:16 short-form videos (primarily Hindi storytelling &
+facts Shorts, ~55-60 seconds, 10 scenes x 6 seconds native).
+
+Core Stack:
+  - Backend  : Python 3.13 + FastAPI + SQLAlchemy + SQLite (backend/studio.db)
+               Served via Uvicorn on http://127.0.0.1:8000 (--reload)
+  - Frontend : React + TypeScript + Vite + Tailwind CSS
+               Served on http://localhost:5173
+  - AI Text  : SharedGeminiService (Gemini API with deterministic fallbacks)
+  - Browser  : Playwright connected via Chrome DevTools Protocol (CDP)
+               Default CDP URL: http://127.0.0.1:9222
+               Default Profile: ~/chrome-flow-profile (env/tilde expanded)
+  - Image Gen: Meta AI (https://www.meta.ai/) via MetaAiClient
+  - Video Gen: Google Flow / Veo via GoogleFlowClient
+  - Final Cut: Claude.ai chat editor via ClaudeEditorClient (Agent 7)
+               + optional local FFmpegAssembler fallback
+  - Media QC : ffprobe / FFmpeg + SHA-256 + perceptual dHash
+
+High-Level Pipeline Flow:
+  [Agent 1: Topic Research]
+        |
+        v
+  [Agent 2: 6-Phase Script & StoryHandoffPayload]
+        |
+        v
+  [Agent 3: Structured Storyboard & Continuity Validation]
+        |
+        v
+  [Agent 4: Pure-Visual Image Prompts + Meta AI Bulk Image Gen]
+        |
+        v
+  [Agent 5: Animation Prompts + Google Flow (Upload -> 3-Dots -> Animate)]
+        |
+        v
+  [Agent 6: Final Quality Control (Logic + Real Media QC)]
+        |
+        v
+  [Agent 7: Claude.ai Video Combiner (Upload Clips -> Hindi VO Prompt -> MP4)]
+        |
+        v
+  [Dashboard: Final Exports Folder (Preview + Saved Path + Download MP4)]
+
+
+--------------------------------------------------------------------------------
+2. HOW EACH AGENT WORKS (AGENTS 1 TO 7)
+--------------------------------------------------------------------------------
+
+--- AGENT 1: ResearchAgent (backend/app/services/agents/__init__.py) ---
+  Purpose : Generates trending topic ideas for the chosen niche, language,
+            and platform target (e.g., YouTube Shorts / Reels).
+  Input   : niche, language, platform_target, count.
+  Output  : List of topic objects (title, hook_question, angle, suggested_phases).
+  Fallback: Deterministic Hindi/English topic ideas via fallback_topic_ideas()
+            if Gemini is unavailable.
+
+--- AGENT 2: ContentScriptAgent (backend/app/services/agents/__init__.py) ---
+  Purpose : Writes a strictly structured 6-phase script and validates it into a
+            StoryHandoffPayload.
+  Phases  : Exact required order:
+            1. DECLARE     (Hook & setup question)
+            2. ASSESSMENT  (Problem / situation)
+            3. ISOLATE     (Turning point / key detail)
+            4. PROCESS     (Action / execution)
+            5. BUILD       (Rising payoff / climax)
+            6. REVEAL      (Final reveal & moral / seekh)
+  Output  : script_text, seo_title, seo_description, hashtags, tags, and
+            handoff (StoryHandoffPayload with characters, objects, phases,
+            hook_line, seekh, target_duration_seconds, aspect_ratio='9:16').
+  Validation:
+            - GeneratedScriptSchema rejects malformed or out-of-order phase tags.
+            - hook_line and seekh must be non-empty.
+            - Default character/object fallbacks do NOT inject the video title
+              or meta-labels like 'Visual Guide' / 'विज़ुअल गाइड'.
+
+--- AGENT 3: ScenePlanningAgent (backend/app/services/agents/__init__.py) ---
+  Purpose : Converts StoryHandoffPayload into a structured scene-by-scene
+            storyboard (e.g., 10 scenes x 6s = 60s Flow native).
+  Output  : List of PlannedScene records containing order_index, story_phase,
+            phase (hook/setup/escalation/payoff/seekh), title, narration_text,
+            dialogue_hindi, speaker, emotion, sound_effect, visual_description,
+            character_ids, object_ids, start_object_state, end_object_state,
+            camera_angle, lighting_environment, duration_seconds.
+  Validation (_validate_structured_storyboard):
+            - Every character_id & object_id must exist in handoff.
+            - Rejects contradictions (e.g., empty nest with object_ids present,
+              or start_object_state='gone' with object_ids present).
+            - Enforces consecutive object state continuity:
+              Scene N end_object_state == Scene N+1 start_object_state.
+            - Enforces 6-phase progression in order.
+            - Enforces total duration within +/- 2s of target_duration_seconds.
+            - Ensures no dialogue line from handoff is lost.
+
+--- AGENT 4: ImagePromptAgent + MetaAiClient ---
+  Files   : backend/app/services/agents/__init__.py
+            backend/app/services/image_generation/meta_ai_client.py
+            backend/app/services/image_generation/image_generation_manager.py
+
+  Prompt Rules (Enforced Deterministically):
+    - Pure visual scenes ONLY: characters, physical actions, expressions,
+      lighting, props, environment, and camera framing.
+    - _sanitize_image_prompt_text() strips:
+        * Full story_title and colon/dash-separated sub-titles
+          (e.g., 'Hanuma Jee Vs Ravan', 'असली विज्ञान जो कोई नहीं बताता')
+        * Meta-labels ('विज़ुअल गाइड', 'Visual Guide', '(part 1/2)',
+          '(part 2/2)', 'Subscribe')
+        * Empty brackets, dangling prepositions, extra whitespace.
+    - Every image_prompt ALWAYS ends with:
+      "No text, no titles, no subtitles, no badges, no logos, no UI overlays,
+       no watermarks."
+    - _BASE_NEGATIVE_PROMPT includes:
+      "no text, no watermark, no logo, no extra main character, no titles,
+       no subtitles, no badges, no logos, no UI overlays, no watermarks..."
+    - Also builds a character_reference_sheet_prompt (front, side, 3 expressions).
+
+  Meta AI Image Generation (MetaAiClient.generate_single_image):
+    1. Connects via BrowserManager (CDP preferred; expanded ~/chrome-flow-profile
+       persistent fallback).
+    2. Loads https://www.meta.ai/ and waits 4.5s for homepage/history to settle.
+    3. Snapshots BOTH `src` AND `currentSrc` of every existing <img> BEFORE
+       submitting, preventing lazy-loaded images from a previous project (e.g.
+       old Scene 1) from being falsely grabbed as a new output.
+    4. Enters prompt, presses Enter, polls for a new image (naturalWidth/Height
+       >= 256px) not present in existing_srcs.
+    5. Downloads, validates image magic bytes, saves without overwriting.
+
+--- AGENT 5: AnimationPromptAgent + GoogleFlowClient ---
+  Files   : backend/app/services/agents/__init__.py
+            backend/app/services/video_generation/google_flow_client.py
+            backend/app/services/video_generation/video_generation_manager.py
+            backend/app/services/video_generation/image_hash.py
+
+  Default Flow Project URL:
+    https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f
+
+  Animation Prompt Rules:
+    - Duration-locked ("Duration: 6 seconds.").
+    - Action starts in the first second ("Action starts in the first second: ...").
+    - Animates ONLY visible characters/objects from character_ids/object_ids.
+    - Single smooth camera move.
+    - Strips any "Subscribe" mentions (which contradict "no text").
+    - Supports audio_mode:
+        * "narrator"        -> "no speech, no voices, ambient sound only, mouth closed"
+        * "character_voice" -> Hindi dialogue (max 12 words) + mouth sync instruction
+    - Enforces 100% UNIQUE video_prompt per scene (deduplication endpoint:
+      POST /api/projects/{id}/scenes/deduplicate-prompts).
+    - Safety hygiene: avoid minor-unsafe false-positive phrasing (e.g., avoid
+      combining young cartoon characters with "blushing deeply", "biting lip",
+      "flushed cheeks", "hands clutched near chest", "tightly on face").
+
+  Pre-Submit Credit-Safety Gate (0 Credits Spent on Failure):
+    - Verifies every scene has a distinct image file (SHA-256 + perceptual dHash)
+      and a unique video_prompt BEFORE touching Google Flow.
+    - Checks editor URL (rejects accounts.google.com, /about, /pricing, etc.)
+      and checks for CAPTCHA / human verification.
+    - Configures low-credit settings: Video + Frames + 9:16 + 360p + 6 Sec + x1
+      and verifies trigger text includes "video".
+
+  Exact Google Flow Live-Verified Workflow (Upload -> 3-Dots -> Animate):
+    1. Clears any previously attached Start frame chip:
+       `flow-image-ingredient-chip button[aria-label='Image ingredient']`
+    2. Closes any stale `.cdk-overlay-pane` popovers with Escape.
+    3. Snapshots existing grid tile URLs (`img[src*='flow.google.com/asb']`).
+    4. Clicks top-right '+' (`button[aria-label='Add media menu']`) -> 'Upload'
+       and uploads the scene image via native file chooser.
+    5. Waits for the NEW tile (`flow.google.com/asb/...` unique URL not in
+       before_tile_srcs) to appear in the 'Today' grid. Works even when every
+       scene file has the same filename (e.g. `image_001.webp`).
+    6. Hovers that exact new tile -> clicks 3-dots (`button[aria-label='More options']`)
+       -> clicks `Animate` inside the opened menu (with direct
+       `button[aria-label='Animate']` icon button fallback).
+    7. Verifies the Start frame chip mounted inside the prompt bar:
+       `flow-image-ingredient-chip img.chip-image`
+       and runs perceptual dHash comparison against the source image file.
+    8. Enters the video prompt into ProseMirror textbox:
+       `div[role='textbox'][aria-label='What do you want to create?']`
+       using click + Meta+A + Backspace + `keyboard.insert_text(prompt)`
+       (with `fill()` fallback and non-empty verification).
+    9. Snapshots existing `<video>` URLs and tile images, waits for
+       `button[aria-label='Start generation']` to become enabled, and clicks it.
+   10. POINT OF NO RETURN (`submission_confirmed=True`):
+       - Post-submit errors NEVER auto-retry (strict credit protection!).
+       - Waits briefly, hovers only NEW tile images to hydrate `<video>`,
+         extracts video bytes INSIDE the originating page context (mandatory
+         for `blob:` URLs, also supports `https:` and `data:`), validates
+         MP4 (`ftyp`) / WebM (`\x1a\x45\xdf\xa3`) magic bytes, saves atomically
+         to `backend/media_storage/videos/<story_slug>/scene_<N>.mp4` +
+         `manifest.json`.
+   11. Download-only recovery (`recover_existing_video_only`) never clicks Generate.
+       Retry after uncertain/post-submit status requires explicit UI approval
+       token (`POST /api/videos/bulk/{job_id}/request-retry-approval`).
+
+  Verified Scene 1 Output Spec (ffprobe):
+    - Video: H.264, 360x640 (9:16 vertical)
+    - Audio: AAC
+    - Duration: ~6.01s per clip
+    - Typical generation + download time: ~59s per scene
+
+--- AGENT 6: QualityControlAgent (backend/app/services/agents/qc_agent.py) ---
+  Purpose : Validates both planning/script continuity AND real generated media.
+  Checks  :
+    - Logical/continuity checks (phases, durations, character/object consistency,
+      wings vs. beak contradictions, hook/seekh presence).
+    - Real media checks (evaluate_generated_media):
+        * media_distinct_start_frames (rejects duplicate clip start frames)
+        * media_format_consistency (resolution / sample rate checks)
+        * Detects frozen or silent clips.
+
+--- AGENT 7: ClaudeEditorClient (NEW — Claude.ai Video Combiner) ---
+  Files   : backend/app/services/video_generation/claude_editor_client.py
+            backend/app/routers/exports.py
+            frontend/src/pages/DashboardOverview.tsx
+
+  Default Claude Chat URL:
+    https://claude.ai/chat/48931e01-6102-3a4c-8889-890211f0190c
+
+  How It Works:
+    1. Discovers clips via `collect_project_clip_files()` in priority order:
+         a) `media_storage/videos/<BulkVideoJob.story_slug>/` (e.g. hanuma_jee_vs_ravan/)
+         b) `media_storage/videos/project_<project_id>/`
+         c) Explicit `local_video_path` / `video_url` paths from BulkVideoJob
+       Orders clips strictly by scene number (`scene_1.mp4` .. `scene_N.mp4`)
+       and appends `manifest.json` if present.
+    2. Fails fast BEFORE opening Claude if no clips exist.
+    3. Builds a production-level editing prompt (`build_claude_editor_prompt`):
+         - Requests combining all uploaded clips + manifest.json into a
+           high-quality, professional, production-ready vertical video.
+         - STRICT Audio & Voiceover Requirement:
+             * Audio script MUST be in natural Hindi.
+             * Natural, expressive human-sounding voiceover (NOT robotic AI voice).
+             * Gentle ducked BGM, 50 ms micro-fades, -16 LUFS normalization.
+         - Editorial specs: exact scene order, trim frozen lead/tail frames,
+           clean cuts/brief dissolves, cohesive warm grading, 1080x1920
+           (Lanczos upscale + subtle sharpen), 30 fps, H.264 CRF 18,
+           `+faststart`, AAC 192 kbps stereo 48 kHz.
+         - Includes scene-by-scene timeline, dialogues, and full reference script.
+         - Requests one downloadable MP4 output named `<slug>_final.mp4`.
+    4. Connects to existing logged-in Chrome via CDP (`fallback_to_profile=False`).
+    5. Reuses the already-open Claude tab (or opens a new tab to target_url).
+    6. Verifies signed-in state (`div[data-testid='chat-input']` visible).
+    7. Snapshots existing `.mp4` output labels in the Outputs panel.
+    8. Uploads all clips + `manifest.json` in one shot using:
+       `input[data-testid='file-upload']` (`multiple=true`)
+       (fallback: `button[data-testid='chat-input-attach']` -> Upload chooser).
+    9. Verifies attachment chips appear AND waits until `"Uploading..."` clears
+       (important because Claude enables the orange Send arrow even mid-upload!).
+   10. Inserts prompt into `div[data-testid='chat-input']` (tiptap ProseMirror)
+       via click + Meta+A + Backspace + `keyboard.insert_text(prompt)`.
+   11. Closes any open menu (`Escape`), focuses composer, presses `Enter`
+       (fallback: clicks `button[data-testid='chat-input-send']` if text remains).
+   12. Polls for a NEW `.mp4` artifact in the right-hand Outputs panel, clicks
+       it, downloads via `expect_download()` (or in-page `<video>` fetch),
+       validates MP4 bytes (`ftyp`), runs `ffprobe` for duration/resolution/audio,
+       saves to `backend/media_storage/exports/project_<id>/<slug>_claude_<ts>.mp4`.
+   13. Records completed `ExportJob` in SQLite (`project.status = "exported"`).
+       Appears immediately in Dashboard -> Final Exports with video preview,
+       saved file path, and Download MP4 button.
+   14. Also supports `download_existing_only=true` via the "Download Latest Output"
+       button to grab an already-finished MP4 from Claude's Outputs panel.
+
+  Fallback Local Assembler (ffmpeg_assembler.py):
+    - Still available at `POST /api/exports/projects/{project_id}/render`
+    - Lanczos 1080x1920 upscale, H.264 CRF 18, AAC 192k, `+faststart`,
+      `loudnorm=I=-16:TP=-1.5:LRA=11`, 50 ms afades, frozen lead-in trim,
+      optional last-4s Hindi Subscribe drawtext overlay.
+
+
+--------------------------------------------------------------------------------
+3. BROWSER & CHROME CDP ARCHITECTURE
+--------------------------------------------------------------------------------
+File: backend/app/services/image_generation/browser_manager.py
+File: backend/app/config.py
+
+How profile_dir is resolved:
+  - config.py default: `str(Path.home() / "chrome-flow-profile")`
+  - BrowserManager.__init__ runs:
+    `Path(os.path.expandvars(raw_profile)).expanduser().resolve()`
+    (Fixes the previous literal `$HOME` directory bug.)
+
+Why manual Chrome launch with CDP is recommended:
+  - Playwright-launched Chrome triggers Google's "Couldn't sign you in — This
+    browser or app may not be secure" block on fresh login attempts.
+  - Launching normal Chrome ONCE with remote debugging lets you sign in safely
+    to Google Flow, Meta AI, and Claude.ai:
+
+    /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+      --remote-debugging-port=9222 \
+      --user-data-dir="$HOME/chrome-flow-profile" \
+      "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f" &
+
+  - While that Chrome stays open, Agents 4, 5, and 7 attach directly over
+    http://127.0.0.1:9222 — NO new logged-out Chrome windows open.
+
+Persistent context fallback flags:
+  --no-first-run
+  --no-default-browser-check
+  --disable-blink-features=AutomationControlled
+
+
+--------------------------------------------------------------------------------
+4. KEY API ENDPOINTS (http://127.0.0.1:8000)
+--------------------------------------------------------------------------------
+Health & Projects:
+  GET    /api/health
+  GET    /api/projects
+  GET    /api/projects/stats
+  POST   /api/projects
+  PATCH  /api/projects/{id}
+  DELETE /api/projects/{id}
+  POST   /api/projects/stop-all-agents
+  POST   /api/projects/clear-all
+
+Scenes & Prompt Tools:
+  GET    /api/projects/{id}/scenes
+  POST   /api/projects/{id}/scenes
+  PATCH  /api/projects/{id}/scenes/{scene_id}
+  POST   /api/projects/{id}/scenes/reorder
+  POST   /api/projects/{id}/scenes/deduplicate-prompts
+
+AI Pipeline & Orchestrator:
+  GET    /api/ai/provider-status
+  POST   /api/ai/topics
+  POST   /api/ai/projects/{id}/generate-script
+  POST   /api/ai/projects/{id}/generate-storyboard
+  POST   /api/orchestrate
+  GET    /api/orchestrate
+  POST   /api/orchestrate/{job_id}/pause
+  POST   /api/orchestrate/{job_id}/resume
+
+Agent 4 (Meta AI Images):
+  POST   /api/images/bulk/start
+  GET    /api/images/bulk
+  GET    /api/images/bulk/{job_id}
+  POST   /api/images/bulk/{job_id}/pause
+  POST   /api/images/bulk/{job_id}/resume
+  POST   /api/images/bulk/{job_id}/retry-failed
+  POST   /api/images/bulk/{job_id}/cancel
+
+Agent 5 (Google Flow Videos — Credit-Safe):
+  POST   /api/videos/bulk/start
+  GET    /api/videos/bulk
+  GET    /api/videos/bulk/{job_id}
+  POST   /api/videos/bulk/{job_id}/pause
+  POST   /api/videos/bulk/{job_id}/cancel
+  POST   /api/videos/bulk/{job_id}/scenes/{n}/recover-download
+  POST   /api/videos/bulk/{job_id}/request-retry-approval
+  POST   /api/videos/bulk/{job_id}/approve-retry
+
+Agent 6 (QA / Review):
+  GET    /api/review/projects/{id}/qa
+  POST   /api/review/projects/{id}/approve
+
+Agent 7 (Claude.ai Video Combiner & Local FFmpeg Fallback):
+  GET    /api/exports/projects/{id}/claude-prompt
+  POST   /api/exports/projects/{id}/claude-assemble
+  GET    /api/exports
+  POST   /api/exports/projects/{id}/render
+  GET    /api/exports/projects/{id}/subtitles.srt
+  GET    /api/exports/ffmpeg-status
+  DELETE /api/exports/{export_id}
+
+
+--------------------------------------------------------------------------------
+5. DATABASE & MEDIA STORAGE LAYOUT
+--------------------------------------------------------------------------------
+SQLite Database: backend/studio.db
+Key Tables:
+  - projects
+  - scenes
+  - assets
+  - character_profiles
+  - orchestration_jobs
+  - bulk_image_jobs
+  - bulk_video_jobs (stores story_slug, scenes_state_json, credit-safe status)
+  - bulk_audio_jobs
+  - video_retry_approval_tokens
+  - export_jobs (stores output_file_path, verified_resolution, duration, audio)
+
+Media Storage: backend/media_storage/
+  - output/<story_slug>/scene_XX/image_001.webp   (Agent 4 generated images)
+  - videos/<story_slug>/scene_1.mp4 .. scene_N.mp4 + manifest.json (Agent 5)
+  - exports/project_<id>/<slug>_claude_<ts>.mp4   (Agent 7 final exports)
+
+
+--------------------------------------------------------------------------------
+6. ENVIRONMENT CONFIGURATION (.env / backend/.env)
+--------------------------------------------------------------------------------
+APP_NAME="AI Faceless Video Creation Studio"
+APP_ENV=development
+BACKEND_HOST=127.0.0.1
+BACKEND_PORT=8000
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+CHROME_CDP_URL=http://127.0.0.1:9222
+DATABASE_URL=sqlite:///./studio.db
+MEDIA_ROOT=./media_storage
+AI_TEXT_PROVIDER=gemini
+GEMINI_API_KEY=<your-key>
+GEMINI_MODEL=gemini-3.5-flash
+
+
+--------------------------------------------------------------------------------
+7. OPERATIONAL RUNBOOK (START / CLEAR CACHE / TEST)
+--------------------------------------------------------------------------------
+A) Launch logged-in Chrome with CDP (once per session):
+   /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+     --remote-debugging-port=9222 \
+     --user-data-dir="$HOME/chrome-flow-profile" \
+     "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f" &
+
+B) Start Backend (port 8000):
+   cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
+
+C) Start Frontend (port 5173):
+   cd frontend && npm run dev -- --port 5173
+
+D) Clear Caches (safe — preserves studio.db and media_storage):
+   find backend -type d -name "__pycache__" -exec rm -rf {} +
+   rm -rf .pytest_cache backend/.pytest_cache frontend/node_modules/.vite frontend/dist
+
+E) Run Automated Verification:
+   backend/.venv/bin/python -m pytest backend/tests/ -q   # 42 tests
+   cd frontend && npm run build                           # tsc + vite build
+
+
+--------------------------------------------------------------------------------
+8. TROUBLESHOOTING QUICK REFERENCE
+--------------------------------------------------------------------------------
+1. Agent 5 opens a new logged-out Chrome:
+   -> Check `curl http://127.0.0.1:9222/json/version`. Launch Chrome with
+      `--remote-debugging-port=9222 --user-data-dir="$HOME/chrome-flow-profile"`.
+
+2. Google Flow returns "blocked because it may include a minor in an unsafe context":
+   -> Safety filter false-positive triggered by words like "blushing deeply",
+      "biting lower lip", "flushed cheeks", "hands clutched near chest", "shyly".
+   -> Rewrite prompt to cheerful, wholesome cartoon action. Google auto-refunds
+      blocked generations.
+
+3. Meta AI returns old image from previous project for Scene 1:
+   -> Fixed in commit c70dc5c (4.5s settle + src/currentSrc snapshot).
+      If Meta AI is very slow to load, refresh Meta AI once before running.
+
+4. Generic scenes (wood/forest/squirrel) instead of your topic:
+   -> Gemini fell back to offline template. Check the Dashboard fallback banner
+      and confirm GEMINI_API_KEY & network access.
+
+5. Agent 7 opens Claude.ai without uploading files:
+   -> Fixed in commit 5244f77. Now discovers clips from BulkVideoJob.story_slug
+      (e.g. videos/hanuma_jee_vs_ravan/), waits for "Uploading..." to clear,
+      inserts the Hindi voiceover prompt, and presses Enter.
+
+6. Duplicate video_prompt pre-flight error:
+   -> Click "Fix Duplicates & Retry" in the UI (calls
+      POST /api/projects/{id}/scenes/deduplicate-prompts).
+
+
+--------------------------------------------------------------------------------
+9. RECENT KEY COMMITS ON main
+--------------------------------------------------------------------------------
+  c70dc5c  fix(images): strip titles/meta-labels from image prompts and prevent
+           Meta AI stale-image leak
+  5244f77  feat(agent7): Claude.ai video combiner with clip discovery, Hindi
+           voiceover prompt, and Enter submit
+  43add79  Merge Agents 1-6 P0-P2 fixes and Google Flow 3-dots Animate workflow
+  40d13c2  fix(pipeline): P0-P2 quality fixes, Flow 3-dots Animate workflow,
+           and Chrome profile resolution
+
+================================================================================
+END OF DOCUMENT
+================================================================================
