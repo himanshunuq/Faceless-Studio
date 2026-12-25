@@ -1,0 +1,203 @@
+================================================================================
+TUNTUNTOLI FACELESS VIDEO CREATION STUDIO — COMPLETE PROJECT REPORT
+================================================================================
+Repository Path : /Users/himanshushekhar/Downloads/chormeDownload/Faceless-Studio
+GitHub Remote   : https://github.com/himanshunuq/Faceless-Studio.git
+Active Branch   : feat/google-flow-video-recovery (Commit: 70937b8)
+Main Branch     : main (Commit: eff3f5b)
+Tech Stack      : React + TypeScript + Vite + Tailwind (Frontend :5173)
+                  FastAPI + SQLAlchemy + SQLite + Playwright + FFmpeg (Backend :8000)
+================================================================================
+
+1. PROJECT OBJECTIVE & CONTENT RULES
+--------------------------------------------------------------------------------
+TunTunToli ek faceless Hindi cartoon storytelling YouTube Shorts (9:16 vertical)
+automation studio hai.
+
+Locked Rules:
+- Format           : YouTube Shorts, 9:16 vertical, watermark-free
+- Duration         : 55-60 seconds (60s hard maximum)
+                     * Moral Story: 8 scenes x 7s = 56s
+                     * Comedy Episode: 10 scenes x 6s = 60s
+- Language         : Pure Hindi (Devanagari script), NO Bhojpuri
+- Story Structure  : 6 Phases in exact order:
+                     1. DECLARE (Hook)
+                     2. ASSESSMENT
+                     3. ISOLATE
+                     4. PROCESS
+                     5. BUILD
+                     6. REVEAL (Seekh + Subscribe line)
+- Audio            : Generated Google Flow clips preserve their built-in audio;
+                     optional Hindi TTS pipeline (Piper MIT / Indic Parler-TTS
+                     Apache-2.0) also available via Voiceover & Audio page.
+
+================================================================================
+2. COMPLETE 7-AGENT ARCHITECTURE (KAUN SA AGENT KYA KAAM KARTA HAI)
+================================================================================
+
+[AGENT 1] Topic Research Agent (ResearchAgent)
+- File      : backend/app/services/agents/__init__.py
+- Class     : ResearchAgent
+- Kaam      : User ke niche/topic par viral YouTube Shorts ideas research karta hai.
+              Har idea ke saath title, title_draft, hook_question, hook_line
+              (ek saans mein bolne layak), seekh, angle, aur suggested_phases
+              deta hai.
+- UI Flow   : Dashboard ke "Auto Start Full Studio" mein operator topic approve
+              ya reject (Next Suggestion) kar sakta hai, uske baad hi Agents 2-6
+              aage badhte hain.
+
+[AGENT 2] Story & Script Agent (ContentScriptAgent)
+- File      : backend/app/services/agents/__init__.py
+- Class     : ContentScriptAgent
+- Prompt    : backend/app/services/providers/text_providers.py (build_script_prompt)
+- Kaam      : Approved topic par 6-phase pure Hindi story script aur structured
+              StoryHandoffPayload banata hai:
+              - Project metadata: story_title, hook_line, seekh,
+                target_duration_seconds (56s ya 60s), language="hindi"
+              - Characters list (canonical visual_appearance & distinguishing_features)
+              - Objects list (size, shape, color, texture, transformation_rules)
+              - SEO metadata (seo_title, seo_description, hashtags, tags)
+- Fallback  : Gemini fail hone par topic-aware Hindi fallback (fallback_story_script_payload)
+              use hota hai.
+
+[AGENT 3] Scene Planning Agent (ScenePlanningAgent)
+- File      : backend/app/services/agents/__init__.py
+- Class     : ScenePlanningAgent
+- Validator : _validate_structured_storyboard()
+- Kaam      : StoryHandoffPayload ko ordered 8-scene (8x7s=56s) ya 10-scene
+              (10x6s=60s) storyboard mein convert karta hai.
+              Har scene mein ye fields set hote hain:
+              - story_phase (DECLARE..REVEAL) & phase (hook/setup/escalation/payoff/seekh)
+              - dialogue_hindi (15-18 Hindi shabd max per 7s scene), speaker,
+                emotion, sound_effect
+              - character_ids & object_ids (strictly visible-only rule)
+              - camera_angle, lighting_environment, character_actions,
+                start_pose, end_pose (consecutive scenes duplicate nahi hote)
+
+[AGENT 4] Image Prompt & Meta AI Image Generation
+- Part A (Prompt Agent):
+  * File  : backend/app/services/agents/__init__.py (ImagePromptAgent)
+  * Kaam  : Pehle character reference sheet prompt (front, side, 3 expressions)
+            banata hai, phir har scene ke image_prompt mein character/object
+            identity lock aur mandatory negative prompt ("no text, no watermark,
+            no logo, no extra main character") lagata hai.
+- Part B (Real Image Generation):
+  * File  : backend/app/services/image_generation/image_generation_manager.py
+            & meta_ai_client.py
+  * Kaam  : Chrome CDP (127.0.0.1:9222) ke through Meta AI par har scene ki
+            9:16 image generate karke media_storage/output/<story_slug>/ mein
+            save karta hai aur project_manifest.json likhta hai.
+
+[AGENT 5] Animation Prompt & Google Flow Video Generation
+- Part A (Prompt Agent):
+  * File  : backend/app/services/agents/__init__.py (AnimationPromptAgent)
+  * Kaam  : Har scene ke liye duration-locked video_prompt banata hai:
+            start_pose, character_movement, object_motion, environmental_motion,
+            camera_movement, end_pose, transition_continuity + mouth-sync rule
+            ("mouth moves in sync with the Hindi dialogue, one speaker at a time"
+            ya "mouth closed, reacting expression only") + mandatory negatives.
+- Part B (Real Video Generation - Credit-Safe):
+  * Files : backend/app/services/video_generation/google_flow_client.py
+            backend/app/services/video_generation/video_generation_manager.py
+  * Kaam  :
+    1. Pre-Submit Gate (verify_scene_batch_before_submit): Submit se pehle
+       har scene ki image path security (is_relative_to(media_root)), format
+       (PNG/JPEG/WebP), aur unique prompt-scene alignment verify karta hai.
+    2. Flow Settings: Video · Frames · 9:16 · 360p · 6 Sec · x1 set karta hai.
+    3. Start Frame Upload: Purana Start frame clear karke naya scene image
+       upload karta hai aur naye thumbnail ko explicitly select & verify karta hai.
+    4. Credit Safety State Machine:
+       pending -> submitting -> generating -> generated -> downloading -> completed
+       * Post-submit error par kabhi auto-retry nahi hota -> recovery_required
+       * Download-only recovery (/recover-download) bina Generate dabaye video
+         download karta hai.
+       * Credit-consuming retry ke liye single-use, short-lived, scene-bound
+         VideoRetryApprovalToken (/request-retry-approval -> /approve-retry)
+         zaroori hota hai.
+
+[AGENT 6] Final Quality Control Agent (FinalQualityControlAgent)
+- File      : backend/app/services/agents/qc_agent.py
+- Class     : FinalQualityControlAgent
+- Kaam      : Storyboard, prompts, audio, aur timing par 7 scoring categories
+              (100 pts) + 10-point production checklist chalata hai:
+              1. Total duration 55-60 seconds
+              2. Every scene has dialogue_hindi
+              3. Audio completed and within scene duration
+              4. Character consistency with reference sheet
+              5. Natural character movement (not zoom-only)
+              6. Mouth sync / closed-mouth rule in video prompts
+              7. No two consecutive identical scenes
+              8. Hook in first scene, seekh in last scene
+              9. Watermark & garbled text exclusions active
+              10. Background music level below dialogue (<= 0.25)
+              Failed checks mein target_agent (agent4 / agent5 / audio /
+              storyboard) bataya jata hai taaki sirf failed scene fix ho.
+
+[AGENT 7] Final Video Export Agent (FFmpegAssembler)
+- Files     : backend/app/services/ffmpeg_assembler.py
+              backend/app/routers/exports.py
+- Kaam      :
+  - BulkVideoJob / Asset se saare ordered scene video clips collect karta hai.
+  - Agar alag voiceover audio na ho to video clips ka built-in audio preserve
+    aur concatenate karta hai (agar alag Hindi audio ho to use sync + BGM
+    sidechain ducking karta hai).
+  - 60 second hard limit enforce karta hai (>60s par export block).
+  - SRT subtitles banata hai aur final 1080x1920 MP4 export karta hai.
+  - Export ke baad ffprobe se real duration, resolution, aur audio stream verify
+    karke ExportJob mein save karta hai.
+- UI Flow   : Dashboard ke "Final Exports" folder mein video preview aur
+              "Download MP4" button milta hai.
+
+================================================================================
+3. OPTIONAL HINDI TTS AUDIO PIPELINE (VOICEOVER & AUDIO PAGE)
+================================================================================
+- Services  : backend/app/services/audio_generation/hindi_tts_service.py
+              backend/app/services/audio_generation/audio_generation_manager.py
+- Router    : backend/app/routers/bulk_audio.py (/api/audio/bulk/*)
+- Model     : BulkAudioJob (per-scene status, pause, resume, retry-failed, cancel)
+- Providers :
+  * Piper TTS (MIT / Apache-2.0 — commercial use permitted)
+  * Indic Parler-TTS AI4Bharat (Apache-2.0 — commercial use permitted)
+  * Coqui XTTS explicitly blocked (non-commercial CPML license)
+- Duration QC: Audio > scene duration hone par qc_failed mark hota hai (silent
+               trim nahi hota).
+
+================================================================================
+4. FRONTEND PAGES & DASHBOARD FEATURES
+================================================================================
+- Theme       : Olive Light Green, Yellow, White
+- Dashboard   : frontend/src/pages/DashboardOverview.tsx
+  * Agents 1-7 live status tracker with per-agent Pause/Paused button
+  * Auto Start Full Studio (Agent 1 topic review -> Approve & Start Agents 2-6)
+  * Stop All Agents & Clear All controls
+  * Right-side folders: Images Folder, Videos Folder, aur Final Exports Folder
+    (with video preview + Download MP4 button)
+- Storyboard  : frontend/src/pages/StoryboardStudio.tsx
+  * Scene cards with Hindi dialogue_hindi & speaker, 10-point QC checklist UI
+- Voiceover   : frontend/src/pages/VoiceoverAudioPage.tsx
+- Assembly    : frontend/src/pages/VideoAssembly.tsx
+
+================================================================================
+5. KEY BACKEND API ENDPOINTS
+--------------------------------------------------------------------------------
+- Projects    : GET/POST /api/projects, DELETE /api/projects/clear-all,
+                POST /api/projects/stop-all-agents
+- Orchestrate : POST /api/orchestrate, POST /api/orchestrate/{id}/pause,
+                POST /api/orchestrate/{id}/resume
+- Bulk Images : POST /api/images/bulk/start, pause, resume, retry-failed, cancel
+- Bulk Videos : POST /api/videos/bulk/start, pause, cancel,
+                POST /api/videos/bulk/{id}/scenes/{n}/recover-download,
+                POST /api/videos/bulk/{id}/request-retry-approval,
+                POST /api/videos/bulk/{id}/approve-retry
+- Bulk Audio  : POST /api/audio/bulk/start, pause, resume, retry-failed, cancel
+- Exports     : GET /api/exports/ffmpeg-status,
+                POST /api/exports/projects/{id}/render
+
+================================================================================
+6. VERIFIED TEST & BUILD STATUS
+--------------------------------------------------------------------------------
+- Backend Tests (cd backend && .venv/bin/pytest -v):
+  37 passed, 0 failed (test_api.py, test_upgrade_phases.py, test_video_generation.py)
+- Frontend Build (cd frontend && npm run build):
+  tsc && vite build passed cleanly
+================================================================================

@@ -966,8 +966,11 @@ class AnimationPromptAgent:
                     for oid in o_ids
                 )
 
-            # Remove any subscribe button/text mentions from video prompts (contradicts "no text")
-            clean_char_move = re.sub(r"(?i)\bsubscribe\b[^.]*", "", char_move).strip(" .")
+            # Remove video titles, meta-labels, and subscribe mentions from video prompts too
+            story_title = handoff_model.story_title or ""
+            start_pose = _sanitize_image_prompt_text(start_pose, story_title) or defaults["start_pose"]
+            end_pose = _sanitize_image_prompt_text(end_pose, story_title) or defaults["end_pose"]
+            clean_char_move = _sanitize_image_prompt_text(char_move, story_title)
             clean_dlg = re.sub(r"(?i)subscribe[^.।!]*[.।!]?", "", str(updated.get("dialogue_hindi") or "")).strip()
 
             parts = [

@@ -373,6 +373,19 @@ export const api = {
       }
     ),
 
+  deleteVideoScene: (jobId: string, sceneNumber: number) =>
+    request<BulkVideoJob>(`/api/videos/bulk/${jobId}/scenes/${sceneNumber}`, {
+      method: "DELETE",
+    }),
+
+  deleteAndRetryVideoScene: (jobId: string, sceneNumber: number) =>
+    request<BulkVideoJob>(
+      `/api/videos/bulk/${jobId}/scenes/${sceneNumber}/delete-and-retry`,
+      {
+        method: "POST",
+      }
+    ),
+
   getLatestProjectAudio: (projectId: number) =>
     request<BulkAudioJob>(`/api/audio/bulk/project/${projectId}/latest`),
 

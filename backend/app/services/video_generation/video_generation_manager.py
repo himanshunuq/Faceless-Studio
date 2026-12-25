@@ -942,6 +942,62 @@ class BulkVideoGenerationManager:
         finally:
             await browser_mgr.close(session)
 
+    def delete_scene_video(
+        self,
+        job_id: str,
+        scene_number: int,
+        db: Session,
+        *,
+        retry_now: bool = False,
+        session_factory: sessionmaker | None = None,
+    ) -> BulkVideoJobRead:
+        """Delete a single scene's generated clip and reset ONLY that scene to pending (optionally regenerating it)."""
+        job = db.get(BulkVideoJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Bulk video job not found")
+
+        scenes = json.loads(job.scenes_state_json or "[]")
+        target = next((s for s in scenes if int(s.get("scene_number", 0)) == scene_number), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Scene {scene_number} not found")
+
+        # Safely remove old video file on disk if it lives inside media_storage/videos
+        local_ref = (target.get("local_video_path") or "").strip()
+        if local_ref:
+            try:
+                videos_root = (settings.media_root_path / "videos").resolve()
+                p = Path(local_ref).resolve()
+                if p.is_file() and p.is_relative_to(videos_root):
+                    p.unlink()
+            except Exception:
+                pass
+
+        target["status"] = "pending"
+        target["submission_confirmed"] = False
+        target["generated_video_url"] = ""
+        target["video_url_type"] = ""
+        target["local_video_path"] = ""
+        target["video_url"] = ""
+        target["video_format"] = ""
+        target["file_size_bytes"] = 0
+        target["error_message"] = ""
+        target["updated_at"] = _utcnow_iso()
+
+        job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
+        if retry_now:
+            job.status = "running"
+            job.error_message = ""
+        elif job.status == "completed":
+            job.status = "paused"
+
+        self._save_manifest(job, scenes)
+        db.commit()
+        db.refresh(job)
+
+        if retry_now and session_factory is not None:
+            self._launch_worker(job_id, timeout_seconds=180, session_factory=session_factory)
+        return _to_job_read(job)
+
     def get_job(self, job_id: str, db: Session) -> BulkVideoJobRead:
         job = db.get(BulkVideoJob, job_id)
         if not job:

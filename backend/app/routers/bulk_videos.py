@@ -94,3 +94,27 @@ async def recover_video_scene_download(
     db: Session = Depends(get_db),
 ) -> BulkVideoJobRead:
     return await bulk_video_manager.recover_scene_download(job_id, scene_number, db)
+
+
+@router.delete("/{job_id}/scenes/{scene_number}", response_model=BulkVideoJobRead)
+def delete_video_scene(
+    job_id: str,
+    scene_number: int,
+    db: Session = Depends(get_db),
+) -> BulkVideoJobRead:
+    return bulk_video_manager.delete_scene_video(job_id, scene_number, db, retry_now=False)
+
+
+@router.post("/{job_id}/scenes/{scene_number}/delete-and-retry", response_model=BulkVideoJobRead)
+async def delete_and_retry_video_scene(
+    job_id: str,
+    scene_number: int,
+    db: Session = Depends(get_db),
+) -> BulkVideoJobRead:
+    return bulk_video_manager.delete_scene_video(
+        job_id,
+        scene_number,
+        db,
+        retry_now=True,
+        session_factory=_session_factory_from_db(db),
+    )

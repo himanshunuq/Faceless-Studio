@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldAlert,
   Square,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -109,6 +110,43 @@ export function BulkVideoGeneratorSection({
       setJob(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to approve retry");
+    } finally {
+      setBusyScene(null);
+    }
+  }
+
+  async function handleDeleteScene(sceneNumber: number) {
+    if (!job) return;
+    const confirmed = window.confirm(
+      `Delete Scene ${sceneNumber}'s generated clip and reset it to pending?`
+    );
+    if (!confirmed) return;
+    setBusyScene(sceneNumber);
+    setError("");
+    try {
+      const updated = await api.deleteVideoScene(job.job_id, sceneNumber);
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete scene clip");
+    } finally {
+      setBusyScene(null);
+    }
+  }
+
+  async function handleDeleteAndRetryScene(sceneNumber: number) {
+    if (!job) return;
+    const confirmed = window.confirm(
+      `Delete Scene ${sceneNumber}'s clip and regenerate ONLY Scene ${sceneNumber}? ` +
+        `This will use Google Flow credits for this single scene.`
+    );
+    if (!confirmed) return;
+    setBusyScene(sceneNumber);
+    setError("");
+    try {
+      const updated = await api.deleteAndRetryVideoScene(job.job_id, sceneNumber);
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete & retry scene");
     } finally {
       setBusyScene(null);
     }
@@ -286,6 +324,40 @@ export function BulkVideoGeneratorSection({
 
                 {sc.error_message && (
                   <p className="text-[11px] text-amber-300">{sc.error_message}</p>
+                )}
+
+                {(sc.status === "completed" || sc.video_url) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      onClick={() => handleDeleteScene(sc.scene_number)}
+                      disabled={busyScene === sc.scene_number || job.status === "running"}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Delete
+                    </button>
+                    <button
+                      onClick={() => handleDeleteAndRetryScene(sc.scene_number)}
+                      disabled={busyScene === sc.scene_number || job.status === "running"}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Delete &amp; Retry
+                    </button>
+                  </div>
+                )}
+
+                {sc.status === "pending" && job.status !== "running" && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      onClick={() => handleDeleteAndRetryScene(sc.scene_number)}
+                      disabled={busyScene === sc.scene_number}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Retry Scene
+                    </button>
+                  </div>
                 )}
 
                 {(sc.status === "recovery_required" ||

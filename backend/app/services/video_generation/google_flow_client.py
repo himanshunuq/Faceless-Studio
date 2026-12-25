@@ -201,10 +201,10 @@ class GoogleFlowClient:
         try:
             tiles = page.locator("img[src*='flow.google.com/asb']")
             cnt = await tiles.count()
-            for i in range(min(cnt, 4)):
+            for i in range(min(cnt, 12)):
                 if await tiles.nth(i).is_visible():
                     await tiles.nth(i).hover()
-                    await asyncio.sleep(0.6)
+                    await asyncio.sleep(0.4)
                     existing_urls.update(await self._collect_video_urls(page))
         except Exception:
             pass
@@ -684,6 +684,7 @@ class GoogleFlowClient:
             await asyncio.sleep(10.0)
             while asyncio.get_event_loop().time() < deadline:
                 # Only hover NEW tile images that were NOT present before clicking Generate
+                new_tile_imgs = []
                 try:
                     current_tile_imgs = await self._collect_tile_img_urls(page)
                     new_tile_imgs = [u for u in current_tile_imgs if u not in existing_tile_imgs]
@@ -696,8 +697,10 @@ class GoogleFlowClient:
                     pass
                 current_urls = await self._collect_video_urls(page)
                 new_urls = [u for u in current_urls if u not in existing_urls]
-                if new_urls:
-                    detected_url = new_urls[-1]
+                # Require either a brand-new tile image to have appeared or wait for Flow to mount the new output
+                # so lazy-hydrated videos from previous projects in the same Flow board are never grabbed.
+                if new_urls and (new_tile_imgs or len(existing_tile_imgs) == 0):
+                    detected_url = new_urls[0]
                     url_type = classify_video_url(detected_url)
                     flow_project_url = str(page.url or flow_project_url)
                     if on_stage is not None:
@@ -776,7 +779,7 @@ class GoogleFlowClient:
                 "(blob URLs from closed tabs cannot be recovered unless the project page re-hydrates a video element)."
             )
 
-        latest_url = urls[-1]
+        latest_url = urls[0]
         raw, fmt = await extract_video_bytes_in_page(page, latest_url)
         return FlowGenerationResult(
             video_bytes=raw,
