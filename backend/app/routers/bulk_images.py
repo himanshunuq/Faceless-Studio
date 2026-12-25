@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import get_db
+from app.models import Project, ScriptDraft
 from app.schemas import BulkImageJobRead, BulkImageStartRequest, BulkSceneStatusRead
 from app.services.image_generation.image_generation_manager import bulk_image_manager
 
@@ -25,6 +27,15 @@ async def start_bulk_image_generation(
     payload: BulkImageStartRequest,
     db: Session = Depends(get_db),
 ) -> BulkImageJobRead:
+    if payload.project_id is not None:
+        has_draft = db.scalar(select(ScriptDraft.id).where(ScriptDraft.project_id == payload.project_id).limit(1))
+        if has_draft is not None:
+            proj = db.get(Project, payload.project_id)
+            if proj and not proj.script_approved:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Script is not approved yet. Please approve the Agent 1 script draft before starting image generation.",
+                )
     return bulk_image_manager.start_job(payload, db, _session_factory_from_db(db))
 
 

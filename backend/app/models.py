@@ -23,9 +23,19 @@ class Project(Base):
     hook_line: Mapped[str] = mapped_column(Text, default="", nullable=False)
     seekh: Mapped[str] = mapped_column(Text, default="", nullable=False)
     target_duration_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
-    audio_mode: Mapped[str] = mapped_column(String(30), default="narrator", nullable=False)  # narrator | character_voice
+    audio_mode: Mapped[str] = mapped_column(String(30), default="narrator", nullable=False)
+    input_mode: Mapped[str] = mapped_column(String(30), default="topic", nullable=False)
+    content_type: Mapped[str] = mapped_column(String(40), default="moral_story", nullable=False)
+    approved_script_version_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    script_draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # narrator | character_voice
     script_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     script_approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    input_mode: Mapped[str] = mapped_column(String(30), default="topic", nullable=False)  # topic | my_own_script
+    content_type: Mapped[str] = mapped_column(String(40), default="moral_story", nullable=False)
+    approved_script_version_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    production_bible_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    script_quality_report_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    audio_plan_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     seo_title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     seo_description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     hashtags: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -154,12 +164,44 @@ class OrchestrationJob(Base):
     visual_style: Mapped[str] = mapped_column(String(200), default="High-quality 3D animated family-friendly cartoon style, vertical 9:16", nullable=False)
     target_duration_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
     audio_mode: Mapped[str] = mapped_column(String(30), default="narrator", nullable=False)
+    input_mode: Mapped[str] = mapped_column(String(30), default="topic", nullable=False)
+    content_type: Mapped[str] = mapped_column(String(40), default="moral_story", nullable=False)
+    approved_script_version_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    script_draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="running", nullable=False)  # running | completed | failed | qc_failed
     current_stage: Mapped[str] = mapped_column(String(40), default="research", nullable=False)
     stage_statuses_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     selected_idea_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     scenes_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class ScriptDraft(Base):
+    """Stores versioned Agent 1 script intake, analysis, revisions, and human approval gate state."""
+
+    __tablename__ = "script_drafts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    orchestration_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    version_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    input_mode: Mapped[str] = mapped_column(String(30), default="my_own_script", nullable=False)  # topic | my_own_script
+    content_type: Mapped[str] = mapped_column(String(40), default="moral_story", nullable=False)
+    original_input: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    analysis_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    improvement_report_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    revised_script: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    change_request_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    approval_status: Mapped[str] = mapped_column(
+        String(30), default="draft", nullable=False
+    )  # draft | awaiting_approval | changes_requested | approved | processing
+    approved_script: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
