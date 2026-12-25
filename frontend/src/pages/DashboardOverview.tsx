@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
   BulkAudioJob,
   BulkImageJob,
   BulkVideoJob,
   DashboardStats,
+  ExportJob,
   OrchestrationJob,
   Project,
   TopicIdea,
@@ -45,6 +46,7 @@ export function DashboardOverview({
   const [imageJob, setImageJob] = useState<BulkImageJob | null>(null);
   const [videoJob, setVideoJob] = useState<BulkVideoJob | null>(null);
   const [audioJob, setAudioJob] = useState<BulkAudioJob | null>(null);
+  const [exportJobs, setExportJobs] = useState<ExportJob[]>([]);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
   const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
@@ -63,13 +65,16 @@ export function DashboardOverview({
 
   const loadAgentStatus = useCallback(async () => {
     try {
-      const [allOrch, imgJobs, vidJobs, audJob] = await Promise.all([
+      const [allOrch, imgJobs, vidJobs, audJob, expJobs] = await Promise.all([
         api.listOrchestrationJobs(),
         activeProject ? api.listBulkImageJobs(activeProject.id) : Promise.resolve([]),
         activeProject ? api.listBulkVideoJobs(activeProject.id) : Promise.resolve([]),
         activeProject
           ? api.getLatestProjectAudio(activeProject.id).catch(() => null)
           : Promise.resolve(null),
+        activeProject
+          ? api.listExports(activeProject.id).catch(() => [])
+          : Promise.resolve([]),
       ]);
       const matchingOrch = activeProject
         ? allOrch.find((j) => j.project_id === activeProject.id) ?? allOrch[0] ?? null
@@ -78,6 +83,7 @@ export function DashboardOverview({
       setImageJob(imgJobs[0] ?? null);
       setVideoJob(vidJobs[0] ?? null);
       setAudioJob(audJob);
+      setExportJobs(expJobs);
     } catch {
       // Keep dashboard clean on transient errors
     }
@@ -133,15 +139,15 @@ export function DashboardOverview({
       ? "error"
       : "pending";
 
-  const audioReady = audioJob?.status === "completed";
+  const clipsReady =
+    videoJob?.status === "completed" || agent6Status === "completed";
+  const hasCompletedExport = exportJobs.some((e) => e.status === "completed");
 
   const agent7Status: AgentStepStatus =
-    activeProject?.status === "exported"
+    activeProject?.status === "exported" || hasCompletedExport
       ? "completed"
-      : agent6Status === "completed" && audioReady
+      : clipsReady
       ? "working"
-      : agent6Status === "completed" && !audioReady
-      ? "error"
       : "pending";
 
   const agents: AgentView[] = [
@@ -219,12 +225,10 @@ export function DashboardOverview({
       status: agent7Status,
       detail:
         agent7Status === "completed"
-          ? "Final video exported"
-          : agent6Status === "completed" && !audioReady
-          ? "Action Needed: Hindi audio banao"
+          ? "Final OpenShot video exported"
           : agent7Status === "working"
-          ? "Audio & QC ready — Click Start Export"
-          : "Waiting for Agent 5 & 6",
+          ? "Video clips ready — Click Start Export (OpenShot)"
+          : "Waiting for Agent 5 & 6 clips",
     },
   ];
 
@@ -708,14 +712,12 @@ export function DashboardOverview({
                         </button>
                       )}
                     {agent.number === 7 &&
-                      agent6Status === "completed" &&
-                      audioReady &&
-                      activeProject?.status !== "exported" && (
+                      clipsReady && (
                         <button
                           onClick={async () => {
                             if (!activeProject) return;
                             try {
-                              setAutoMessage("Agent 7 assembling final 9:16 MP4 with Hindi audio...");
+                              setAutoMessage("Agent 7 assembling final 9:16 MP4 via OpenShot...");
                               await api.renderVideo(activeProject.id, {
                                 resolution: "1080x1920",
                                 fps: 30,
@@ -723,7 +725,7 @@ export function DashboardOverview({
                                 bgm_volume: 0.18,
                                 use_images_as_fallback: false,
                               });
-                              setAutoMessage("Agent 7 final video export complete!");
+                              setAutoMessage("Agent 7 OpenShot final video export complete!");
                               onRefresh();
                               loadAgentStatus();
                             } catch (err) {
@@ -923,6 +925,107 @@ export function DashboardOverview({
                       <p className="mt-0.5 truncate text-xs text-[#586342]">
                         {v.title}
                       </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          {/* Final Exports Folder (OpenShot) */}
+          <section className="flex flex-col rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-[#EBF0DF] pb-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-[#2C351B]">
+                  {projectDisplayTitle} — Final Exports
+                </h2>
+                <p className="text-xs text-[#66734B]">
+                  {exportJobs.filter((e) => e.status === "completed").length} final MP4 ready • OpenShot (.osp)
+                </p>
+              </div>
+              {activeProject && clipsReady && (
+                <button
+                  onClick={async () => {
+                    try {
+                      setAutoMessage("Agent 7 creating OpenShot (.osp) & exporting final MP4...");
+                      await api.renderVideo(activeProject.id, {
+                        resolution: "1080x1920",
+                        fps: 30,
+                        include_subtitles: true,
+                        bgm_volume: 0.18,
+                        use_images_as_fallback: false,
+                      });
+                      setAutoMessage("Final video exported! Download ready below.");
+                      onRefresh();
+                      loadAgentStatus();
+                    } catch (err) {
+                      setAutoMessage(
+                        err instanceof Error ? err.message : "Export failed"
+                      );
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#6B8E23] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#5A781D]"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  Export Final
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 max-h-[260px] flex-1 space-y-2.5 overflow-y-auto pr-1">
+              {exportJobs.length === 0 ? (
+                <div className="flex h-28 flex-col items-center justify-center rounded-xl border border-dashed border-[#DCE5C8] bg-[#FAFBF7] p-4 text-center text-xs text-[#66734B]">
+                  <Download className="mb-1.5 h-5 w-5 text-[#99B266]" />
+                  No final exported videos yet.
+                </div>
+              ) : (
+                exportJobs.map((exp) => (
+                  <div
+                    key={exp.id}
+                    className="space-y-2 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#2C351B]">
+                        Final Export #{exp.id} ({exp.verified_resolution || exp.resolution})
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          exp.status === "completed"
+                            ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                            : "bg-rose-200 text-rose-800"
+                        }`}
+                      >
+                        {exp.status}
+                      </span>
+                    </div>
+                    {exp.output_file_path && (
+                      <video
+                        src={exp.output_file_path}
+                        controls
+                        className="max-h-40 w-full rounded-lg border border-[#DCE5C8] bg-black"
+                      />
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {exp.output_file_path && (
+                        <a
+                          href={exp.output_file_path}
+                          download
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#6B8E23] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#5A781D]"
+                        >
+                          <Download className="h-3 w-3" />
+                          Download MP4
+                        </a>
+                      )}
+                      {exp.openshot_project_path && (
+                        <a
+                          href={exp.openshot_project_path}
+                          download
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#FACC15] bg-[#FEF9C3] px-2.5 py-1 text-[11px] font-semibold text-[#5C4800] transition hover:bg-[#FDE047]"
+                        >
+                          <Download className="h-3 w-3" />
+                          Download .osp
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))

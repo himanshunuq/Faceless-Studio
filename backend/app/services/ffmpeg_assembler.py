@@ -233,6 +233,23 @@ def assemble_project_video(
             filter_parts.append(f"[{audio_idx}:a]aresample=44100[vo]")
             audio_idx += 1
             has_vo = True
+    elif visual_inputs and all(not is_img for _, _, is_img in visual_inputs):
+        # Preserve built-in audio from generated video clips when no separate voiceover is provided
+        clips_with_audio = [probe_exported_video(p)[2] for p, _, _ in visual_inputs]
+        if any(clips_with_audio):
+            clip_a_labels: list[str] = []
+            for idx, (path, dur, _) in enumerate(visual_inputs):
+                if clips_with_audio[idx]:
+                    filter_parts.append(
+                        f"[{idx}:a]aresample=44100,apad=whole_dur={dur},atrim=0:{dur}[ca{idx}]"
+                    )
+                else:
+                    filter_parts.append(
+                        f"anullsrc=r=44100:cl=stereo:d={dur}[ca{idx}]"
+                    )
+                clip_a_labels.append(f"[ca{idx}]")
+            filter_parts.append("".join(clip_a_labels) + f"concat=n={len(visual_inputs)}:v=0:a=1[vo]")
+            has_vo = True
 
     if bgm_asset:
         bgm_path = _resolve_media_disk_path(bgm_asset.file_path)
