@@ -14,7 +14,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import OrchestrationJob, Project, ScriptDraft
 from app.services.agents.production_bible import build_production_bible, build_script_quality_report
-from app.services.agents.script_intake import agent1_intake_service, make_version_id
+from app.services.agents.script_intake import (
+    agent1_intake_service,
+    make_version_id,
+    validate_script_input,
+)
+from app.services.orchestrator import master_orchestrator
 
 router = APIRouter(prefix="/api/script-intake", tags=["agent1-script-intake"])
 
@@ -79,6 +84,14 @@ async def analyze_script_for_project(
     project = db.get(Project, project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    validation_errors = validate_script_input(
+        payload.original_input,
+        input_mode=payload.input_mode,
+        content_type=payload.content_type,
+    )
+    if validation_errors:
+        raise HTTPException(status_code=422, detail=" ".join(validation_errors))
 
     analysis, report, revised_script, source_used = await agent1_intake_service.analyze_and_improve_script(
         original_input=payload.original_input,
@@ -278,6 +291,72 @@ def edit_draft_manually(
     return agent1_intake_service.draft_to_dict(draft, project.id)
 
 
+@router.post("/projects/{project_id}/start-production")
+async def start_production_from_approved_script(
+    project_id: int,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Explicitly start the downstream production pipeline using the approved ScriptDraft.
+    - Prevents duplicate runs (HTTP 409 if already running).
+    - Requires project.script_approved=True and valid approved version_id (HTTP 403/400).
+    - Mode B ('my_own_script'): skips Topic Research & Script Rewrite -> starts directly at Agent 3!
+    - Mode A ('topic'): runs full Agents 1 -> 2 -> 3 -> 4 -> 5 -> 6 pipeline.
+    """
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not project.script_approved or not project.approved_script_version_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Script must be explicitly approved before starting production.",
+        )
+
+    draft = db.scalar(
+        select(ScriptDraft).where(
+            ScriptDraft.project_id == project_id,
+            ScriptDraft.version_id == project.approved_script_version_id,
+            ScriptDraft.approval_status == "approved",
+        )
+    )
+    if draft is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Approved script version '{project.approved_script_version_id}' not found.",
+        )
+
+    active = db.scalar(
+        select(OrchestrationJob).where(
+            OrchestrationJob.project_id == project_id,
+            OrchestrationJob.status == "running",
+        )
+    )
+    if active is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Production pipeline job #{active.id} is already running for Project #{project_id}.",
+        )
+
+    if draft.input_mode == "my_own_script":
+        job_read = await master_orchestrator.start_from_approved_script(project, draft, db)
+    else:
+        from app.schemas import OrchestrateRequest
+
+        job_read = await master_orchestrator.start_pipeline(
+            OrchestrateRequest(
+                project_id=project.id,
+                topic=project.topic or draft.original_input[:200],
+                title=project.title,
+                language=project.language or "hindi",
+                platform_target=project.platform_target or "youtube_shorts",
+                target_duration_seconds=project.target_duration_seconds or 60,
+                audio_mode=project.audio_mode or "narrator",
+            ),
+            db,
+        )
+    return job_read.model_dump()
+
+
 @router.post("/drafts/{draft_id}/approve")
 def approve_script_draft(
     draft_id: int,
@@ -338,3 +417,69 @@ def approve_script_draft(
     db.commit()
     db.refresh(draft)
     return agent1_intake_service.draft_to_dict(draft, project.id)
+
+
+@router.post("/projects/{project_id}/start-production")
+async def start_production_from_approved_script(
+    project_id: int,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Explicitly start the downstream production pipeline using the approved ScriptDraft.
+    - Prevents duplicate runs (HTTP 409 if already running).
+    - Requires project.script_approved=True and valid approved version_id (HTTP 403/400).
+    - Mode B ('my_own_script'): skips Topic Research & Script Rewrite -> starts directly at Agent 3!
+    - Mode A ('topic'): runs full Agents 1 -> 2 -> 3 -> 4 -> 5 -> 6 pipeline.
+    """
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not project.script_approved or not project.approved_script_version_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Script must be explicitly approved before starting production.",
+        )
+
+    draft = db.scalar(
+        select(ScriptDraft).where(
+            ScriptDraft.project_id == project_id,
+            ScriptDraft.version_id == project.approved_script_version_id,
+            ScriptDraft.approval_status == "approved",
+        )
+    )
+    if draft is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Approved script version '{project.approved_script_version_id}' not found.",
+        )
+
+    active = db.scalar(
+        select(OrchestrationJob).where(
+            OrchestrationJob.project_id == project_id,
+            OrchestrationJob.status == "running",
+        )
+    )
+    if active is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Production pipeline job #{active.id} is already running for Project #{project_id}.",
+        )
+
+    if draft.input_mode == "my_own_script":
+        job_read = await master_orchestrator.start_from_approved_script(project, draft, db)
+    else:
+        from app.schemas import OrchestrateRequest
+
+        job_read = await master_orchestrator.start_pipeline(
+            OrchestrateRequest(
+                project_id=project.id,
+                topic=project.topic or draft.original_input[:200],
+                title=project.title,
+                language=project.language or "hindi",
+                platform_target=project.platform_target or "youtube_shorts",
+                target_duration_seconds=project.target_duration_seconds or 60,
+                audio_mode=project.audio_mode or "narrator",
+            ),
+            db,
+        )
+    return job_read.model_dump()

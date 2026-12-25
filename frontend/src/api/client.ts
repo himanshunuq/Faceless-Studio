@@ -506,6 +506,11 @@ export const api = {
       body: JSON.stringify({ confirm: true }),
     }),
 
+  startProductionFromApprovedScript: (projectId: number) =>
+    request<OrchestrationJob>(`/api/script-intake/projects/${projectId}/start-production`, {
+      method: "POST",
+    }),
+
   researchTopics: (payload: {
     niche: string;
     language: string;

@@ -150,10 +150,35 @@ export function Agent1IntakeSection({
     try {
       const approved = await api.approveScriptDraft(latestDraft.id);
       setDrafts((prev) => [approved, ...prev.filter((d) => d.id !== approved.id)]);
-      setMsg(`Approved ${approved.version_id} (Project #${project.id}) — Agent 2+ unlocked.`);
+      setMsg(
+        `Approved ${approved.version_id} (Project #${project.id}) — Ready to Start Production. Click "Start Production" to run downstream agents.`
+      );
       onApproved();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to approve script");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStartProduction() {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      const job = await api.startProductionFromApprovedScript(project.id);
+      if (job.status === "failed" || job.status === "qc_failed") {
+        setErr(
+          `Pipeline job #${job.job_id} finished with status '${job.status}': ${job.error_message || "Check stage errors."}`
+        );
+      } else {
+        setMsg(
+          `Production job #${job.job_id} finished (${job.status})! Dashboard pipeline status refreshed.`
+        );
+      }
+      onApproved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to start production pipeline");
     } finally {
       setBusy(false);
     }
@@ -386,6 +411,20 @@ export function Agent1IntakeSection({
                 ? "Approved"
                 : "Approve Script"}
             </button>
+            {latestDraft.approval_status === "approved" && (
+              <button
+                onClick={handleStartProduction}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C351B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B4E1C] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {busy
+                  ? "Starting..."
+                  : latestDraft.input_mode === "my_own_script"
+                  ? "Start Production (Agents 3–6)"
+                  : "Start Production (Agents 1–6)"}
+              </button>
+            )}
           </div>
         </div>
       )}

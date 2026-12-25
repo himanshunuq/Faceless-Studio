@@ -15,6 +15,127 @@ _FACTUAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_VIDEO_PROMPT_MARKERS = (
+    r"\banimate\s+the\s+supplied\s+start\s+frame\b",
+    r"\bstart\s+frame\b",
+    r"\baction\s+starts\s+in\s+the\s+first\s+second\b",
+    r"\bcinematic\s+\d+\s*-?\s*second\b",
+    r"\bno\s+speech,\s*no\s+voices\b",
+    r"\bavoid:\s*no\s+text\b",
+    r"\bcamera\s*\(\s*single\s+move\s*\)",
+    r"\bstart\s+pose:\b",
+    r"\bend\s+pose:\b",
+)
+
+_IMAGE_PROMPT_MARKERS = (
+    r"\bno\s+text,\s*no\s+titles,\s*no\s+subtitles\b",
+    r"\bno\s+watermarks?\b.*\bno\s+logos?\b",
+    r"\bno\s+logos?\b.*\bno\s+watermarks?\b",
+    r"\bobject\s+placement:\b",
+    r"\baction\s*&\s*expression:\b",
+    r"\bshot:\s*medium\b",
+    r"\bshot:\s*close-up\b",
+    r"\blighting:\s*warm\b",
+    r"\blighting:\s*golden\b",
+)
+
+
+def validate_script_input(
+    original_input: str,
+    *,
+    input_mode: str = "my_own_script",
+    content_type: str = "moral_story",
+) -> list[str]:
+    """
+    Validate that submitted input is a genuine topic or story script — NOT a video
+    animation prompt, image-generation prompt, or empty/repetitive text.
+    """
+    text = (original_input or "").strip()
+    errors: list[str] = []
+    if len(text) < 10:
+        return ["Input is too short. Please provide a genuine story script or topic."]
+
+    low = text.lower()
+    if input_mode == "my_own_script":
+        video_hits = sum(1 for p in _VIDEO_PROMPT_MARKERS if re.search(p, low))
+        if video_hits >= 1:
+            errors.append(
+                "This looks like a video animation prompt (not a story script). "
+                "Please paste an actual Hindi/English story script or narration."
+            )
+        image_hits = sum(1 for p in _IMAGE_PROMPT_MARKERS if re.search(p, low))
+        if image_hits >= 2 or "no text, no titles, no subtitles" in low:
+            errors.append(
+                "This looks like an image-generation prompt (not a story script). "
+                "Please paste an actual story or educational script."
+            )
+        words = [w for w in re.split(r"\s+", text) if w]
+        if len(words) < 4:
+            errors.append("Story script is too brief (fewer than 4 words). Please provide meaningful narrative content.")
+        if len(words) >= 8 and len(set(w.lower() for w in words)) <= max(2, len(words) // 4):
+            errors.append("Script appears heavily duplicated/repetitive. Please provide a coherent script.")
+
+    return errors
+
+
+def build_handoff_from_approved_script(
+    approved_script: str,
+    *,
+    title: str,
+    language: str = "hindi",
+    target_duration_seconds: int = 60,
+) -> dict[str, Any]:
+    """
+    Convert a frozen approved 6-phase script directly into a StoryHandoffPayload dict
+    WITHOUT calling Agent 1 or rewriting the user's approved story.
+    """
+    blocks: dict[str, str] = {}
+    for phase in _REQUIRED_PHASES:
+        m = re.search(rf"\[{phase}\]\s*([^\[]*)", approved_script or "")
+        blocks[phase] = m.group(1).strip() if m else ""
+
+    # Distribute target duration cleanly across the 6 phases
+    total = max(30, min(60, int(target_duration_seconds or 60)))
+    base_dur = max(4, total // 6)
+    rem = total - base_dur * 6
+    durs = [base_dur + (1 if i < rem else 0) for i in range(6)]
+
+    phases = []
+    for idx, phase in enumerate(_REQUIRED_PHASES):
+        body = blocks[phase] or (title.strip() or f"{phase} scene")
+        phases.append(
+            {
+                "phase_name": phase,
+                "narration": body,
+                "dialogues": [],
+                "duration_seconds": durs[idx],
+                "visual_description": body[:200],
+                "story_purpose": f"Advance approved story in {phase} phase",
+            }
+        )
+
+    hook = blocks["DECLARE"] or (title.strip() or phases[0]["narration"])
+    seekh = blocks["REVEAL"] or (title.strip() or phases[-1]["narration"])
+    return {
+        "story_title": title.strip() or "Approved Story",
+        "hook_line": hook,
+        "seekh": seekh,
+        "target_duration_seconds": sum(durs),
+        "language": language or "hindi",
+        "aspect_ratio": "9:16",
+        "phases": phases,
+        "characters": [
+            {
+                "character_id": "main_subject",
+                "name": "Main character",
+                "visual_appearance": "Expressive 3D animated character matching the approved story",
+                "personality": "Warm and engaging",
+                "distinguishing_features": "Consistent appearance across all scenes",
+            }
+        ],
+        "objects": [],
+    }
+
 
 def make_version_id(version: int) -> str:
     return f"v{version}_{uuid.uuid4().hex[:8]}"

@@ -1,0 +1,219 @@
+================================================================================
+TUNTUNTOLI FACELESS-STUDIO — BRANCH feat/production-upgrade-v2 FULL DETAILS
+================================================================================
+Generated    : 2026-12-26
+Branch       : feat/production-upgrade-v2 (branched from main @ 51c972d)
+Latest Commit: da5c78a (plus uncommitted storytelling skill files listed below)
+Main Branch  : Untouched
+Live Credits : 0 Meta AI / Google Flow credits consumed
+
+--------------------------------------------------------------------------------
+1. SUMMARY OF EVERYTHING ADDED ON THIS BRANCH
+--------------------------------------------------------------------------------
+This branch upgrades Faceless-Studio from a working 7-agent pipeline into a
+versioned, approval-gated, storytelling-audited production studio:
+
+  A. Agent 1 Two-Mode Script Intake & Mandatory Human Approval Gate
+  B. Shared Production Bible + Script Quality Report + Image Prompt Validator
+  C. Motion Strategy Classification (6 scene-type motion profiles)
+  D. Audio Production Plan + Honest TTS Capabilities + Measurable Audio QC
+  E. Top-Level Dashboard Agent 1 UI (visible immediately on load)
+  F. Reusable TunTunToli Video Storytelling & Production Quality Skill
+  G. Read-Only Storytelling Audit Endpoint
+  H. Automated Regression & Storytelling Test Suites (53/53 passing)
+
+--------------------------------------------------------------------------------
+2. COMMITTED CHANGES (da5c78a — pushed to origin/feat/production-upgrade-v2)
+--------------------------------------------------------------------------------
+Database & Migrations:
+  - backend/app/models.py
+      * Added `ScriptDraft` table (`script_drafts`):
+        id, project_id, orchestration_job_id, version, version_id,
+        input_mode ('topic' | 'my_own_script'), content_type,
+        original_input (IMMUTABLE), analysis_json, improvement_report_json,
+        revised_script, change_request_notes,
+        approval_status ('draft' | 'awaiting_approval' | 'changes_requested' |
+                         'approved' | 'processing'),
+        approved_script, approved_at, created_at, updated_at.
+      * Added additive fields to `Project`:
+        input_mode, content_type, approved_script_version_id, script_draft_id,
+        production_bible_json, script_quality_report_json, audio_plan_json.
+      * Added additive fields to `OrchestrationJob`:
+        input_mode, content_type, approved_script_version_id, script_draft_id.
+  - backend/app/database.py
+      * Added all new columns to `ensure_schema_migrations()` so existing
+        SQLite records remain readable with zero data loss.
+
+Agent 1 Two-Mode Workflow & Approval Gate:
+  - backend/app/services/agents/script_intake.py
+      * `Agent1ScriptIntakeService.analyze_and_improve_script()`
+      * Supports Mode A ('topic') and Mode B ('my_own_script').
+      * Never overwrites or discards `original_input`.
+      * Produces structured analysis, improvement report, and 6-phase pure
+        Hindi Devanagari revised script (Gemini + honest deterministic fallback).
+      * Generates unique version IDs (`v1_xxxxxxxx`).
+  - backend/app/routers/script_intake.py
+      * GET   /api/script-intake/projects/{project_id}/drafts
+      * POST  /api/script-intake/projects/{project_id}/analyze
+      * POST  /api/script-intake/drafts/{draft_id}/request-changes
+      * POST  /api/script-intake/drafts/{draft_id}/regenerate
+      * PATCH /api/script-intake/drafts/{draft_id}/edit
+              (Editing an ALREADY-APPROVED draft creates a new awaiting_approval
+               version and resets project.script_approved = False.)
+      * POST  /api/script-intake/drafts/{draft_id}/approve
+              (Freezes approved_script, stamps approved_at & version_id, sets
+               project.script_approved = True, builds Production Bible.)
+  - backend/app/routers/bulk_images.py
+      * Blocks `POST /api/images/bulk/start` with HTTP 403 when a project has
+        unapproved ScriptDraft records. Legacy projects without ScriptDrafts
+        remain unaffected.
+
+Shared Production Bible & Validators:
+  - backend/app/services/agents/production_bible.py
+      * `CONTENT_TYPES`: moral_story, comedy_story, educational_explainer,
+                         science_fact, process_transformation.
+      * `MOTION_STRATEGIES`: dialogue, comedy, emotional, action, educational,
+                             process.
+      * `build_production_bible()`: Character, Environment, Object, and Art
+        Direction Bibles. NEVER injects TunTun/Kallu/crows unless present in
+        the approved script.
+      * `build_script_quality_report()`: 6-phase check, Hindi Devanagari check,
+        spoken duration estimate, hook/payoff check, factual claim flags.
+      * `validate_image_prompt_quality()`: checks length, mandatory no-text
+        suffix, meta-label leaks, raw video title leaks; explicitly reports
+        `visual_evaluation_status = "not_evaluated"` (never fakes vision QA).
+
+Audio Production Plan & Measurable QC:
+  - backend/app/services/audio_generation/audio_qc.py
+      * `get_audio_provider_capabilities()`: honest capability matrix for
+        `piper`, `indic_parler`, and `none`.
+      * `build_audio_production_plan()`: per-scene timing, exact Hindi text,
+        consistent speaker voice_profile mapping, SFX/ambience cues, -16 LUFS
+        loudness target, BGM ducking flag.
+      * `run_audio_qc()`: ffprobe + ffmpeg volumedetect (duration, sample rate,
+        channels, codec, peak/clipping, near-silence detection, critical flag).
+  - backend/app/routers/bulk_audio.py
+      * GET /api/audio/bulk/capabilities  (placed above /{job_id})
+      * GET /api/audio/bulk/projects/{project_id}/plan
+
+Frontend Dashboard UI:
+  - frontend/src/components/Agent1IntakeSection.tsx
+      * Mode selector: 'Research a Topic' | 'My Own Script'
+      * Content Format selector
+      * Large script editor
+      * Immutable Original Input vs Revised Sample side-by-side preview
+      * Script Analysis & Improvement Report cards
+      * Manual Edit, Request Changes, Regenerate Sample, Approve Script buttons
+      * Status badge (draft / awaiting_approval / changes_requested / approved /
+        processing), Project ID, and Version ID.
+  - frontend/src/pages/DashboardOverview.tsx
+      * Mounted Agent1IntakeSection RIGHT AT THE TOP below header buttons
+        (no scrolling required; shows clear prompt if no project exists yet).
+  - frontend/src/api/client.ts
+      * Added typed `ScriptDraftItem` interface and API helper methods.
+
+--------------------------------------------------------------------------------
+3. LATEST UNCOMMITTED CHANGES (Storytelling & Production Quality Skill)
+--------------------------------------------------------------------------------
+Files Added / Modified (not yet committed):
+  - ADDED    : backend/app/services/agents/storytelling_skill.py
+  - MODIFIED : backend/app/routers/review.py
+  - ADDED    : backend/tests/test_storytelling_skill.py
+
+Key Capabilities in storytelling_skill.py:
+  1. Opening Hook Engine (`evaluate_opening_hook`):
+     - Flags weak openings (random forest landscape, empty environment,
+       slow camera movement, generic establishing shot, standing still).
+     - Classifies strong hooks: mystery, visual_surprise, emotional, question,
+       outcome_first.
+  2. Scene Transition Contract Validator (`validate_transition_contracts`):
+     - Validates 12 required fields: scene_id, story_phase, narrative_purpose,
+       previous_scene_connection, current_scene_action, next_scene_setup,
+       character_state_before, character_state_after, location,
+       important_objects, emotional_state, transition_type.
+     - Validates transition types: action_continuation, match_cut,
+       camera_movement, character_movement, object_handoff,
+       environmental_transition, reaction_shot, time_transition.
+  3. Branded Configurable CTA Engine (`build_cta_config`, `validate_cta`):
+     - Default Hindi CTA:
+       "अगर आपको हमारी ये कहानी पसंद आई हो, तो वीडियो को लाइक करें, टुनटुन टोली
+        को सब्सक्राइब करें और कमेंट में बताएं कि आपको कहानी कैसी लगी। फिर मिलेंगे
+        एक नई कहानी के साथ। धन्यवाद!"
+     - Editable: enabled/disabled, script, duration (3-5s), voice, visual style,
+       channel branding.
+     - Skips cleanly if enabled=False; flags critical failure if enabled & empty.
+  4. Pacing & 60s Hard Duration Audit (`audit_pacing_and_duration`):
+     - Hard maximum: 60.0s INCLUDING CTA.
+     - Detects missing narration & narration-over-scene-duration overruns.
+  5. Complete Production Audit (`audit_story_and_media_quality`):
+     - Separate scores: story_quality, visual_quality, animation_quality,
+       audio_quality, continuity, overall_production_quality.
+     - Hard critical blockers: missing scenes, invalid/duplicate scene order,
+       missing REVEAL, undefined character_id, duration > 60s, missing CTA
+       when enabled, incomplete export / missing audio stream.
+     - Explicitly sets `subjective_ai_evaluation_performed = False`.
+
+New Endpoint:
+  - GET /api/review/projects/{project_id}/storytelling-audit
+    Query params: `cta_enabled=true`, `cta_duration_seconds=4.0`
+
+--------------------------------------------------------------------------------
+4. VERIFICATION & TEST RESULTS
+--------------------------------------------------------------------------------
+Backend Tests:
+  - Command : backend/.venv/bin/python -m pytest backend/tests/ -q
+  - Result  : 53 passed, 0 failed, 1 warning (34.84s)
+  - Includes:
+      * test_api.py
+      * test_quality_fixes_p0_p2.py
+      * test_upgrade_phases.py
+      * test_video_generation.py
+      * test_production_upgrade_v2.py (4 tests: two modes, approval gate 403,
+        version invalidation, project isolation, Production Bible, motion
+        strategies, image prompt validator, audio plan/QC, 6 Gemini failures)
+      * test_storytelling_skill.py (7 tests: weak/strong hook, transitions,
+        character consistency & invalid order, narration missing/overrun,
+        CTA default/missing/disabled/timing, >60s & incomplete export block,
+        backward compatibility with legacy records)
+
+Frontend Build:
+  - Command : cd frontend && npm run build (tsc && vite build)
+  - Result  : PASSED (1.01s, dist/assets/index-CImmfj-s.js 294.29 kB)
+
+Live Endpoint Checks:
+  - GET /api/health                          -> 200 OK
+  - GET /api/projects                        -> 200 OK
+  - GET /api/script-intake/projects/1/drafts -> 200 OK
+  - GET /api/audio/bulk/capabilities         -> 200 OK
+
+--------------------------------------------------------------------------------
+5. REMAINING LIMITATIONS
+--------------------------------------------------------------------------------
+  - No live vision-model image/video aesthetic evaluation yet; all visual QA
+    explicitly reports `not_evaluated` / `subjective_ai_evaluation_performed=False`.
+  - Automated tests mock external providers (Meta AI / Google Flow / Gemini)
+    to ensure 0 credits are consumed.
+  - Storytelling skill files are currently uncommitted on feat/production-upgrade-v2
+    awaiting your go-ahead to commit/push.
+
+--------------------------------------------------------------------------------
+6. HOW TO TEST IN THE UI
+--------------------------------------------------------------------------------
+  1. Open http://localhost:5173 (backend on :8000, frontend on :5173).
+  2. At the top of the Dashboard, use "Agent 1 — Two-Mode Script Intake &
+     Approval Gate".
+  3. Switch between "Research a Topic" and "My Own Script", paste a rough
+     Hindi script, select a Content Format, and click "Analyze & Improve Script".
+  4. Review Original Input (immutable) vs Revised Sample, Analysis, and
+     Improvement Report.
+  5. Test Request Changes, Edit Manually, Regenerate Sample, and refresh page
+     to verify SQLite persistence.
+  6. Click "Approve Script" to unlock downstream generation.
+  7. Inspect:
+     - GET /api/audio/bulk/capabilities
+     - GET /api/audio/bulk/projects/{project_id}/plan
+     - GET /api/review/projects/{project_id}/storytelling-audit
+
+================================================================================
+END OF BRANCH DETAILS
+================================================================================
