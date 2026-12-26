@@ -265,6 +265,7 @@ export interface BulkImageJob {
   current_scene_number: number | null;
   manifest_url: string;
   error_message: string;
+  fallback_pending_scenes?: number[];
   scenes: BulkSceneStatus[];
   created_at: string;
   updated_at: string;
@@ -296,6 +297,7 @@ export interface BulkVideoSceneStatus {
   video_format: string;
   file_size_bytes: number;
   error_message: string;
+  note: string;
   updated_at: string;
 }
 
@@ -313,6 +315,7 @@ export interface BulkVideoJob {
   current_scene_number: number | null;
   manifest_url: string;
   error_message: string;
+  regenerated_scenes: number[];
   scenes: BulkVideoSceneStatus[];
   created_at: string;
   updated_at: string;

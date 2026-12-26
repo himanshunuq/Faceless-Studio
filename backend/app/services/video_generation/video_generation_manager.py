@@ -142,6 +142,11 @@ def _to_job_read(job: BulkVideoJob) -> BulkVideoJobRead:
     failed = sum(1 for s in scenes if s.status == "failed_pre_submit")
     uncertain = sum(1 for s in scenes if s.status in ("recovery_required", "generated"))
     pending = sum(1 for s in scenes if s.status in ("pending", "submitting", "generating", "downloading"))
+    regenerated = [
+        int(s["scene_number"])
+        for s in raw_scenes
+        if "regenerated" in str(s.get("note") or "").lower()
+    ]
     return BulkVideoJobRead(
         job_id=job.id,
         project_id=job.project_id,
@@ -157,6 +162,7 @@ def _to_job_read(job: BulkVideoJob) -> BulkVideoJobRead:
         manifest_url=job.manifest_url,
         error_message=job.error_message,
         scenes=scenes,
+        regenerated_scenes=regenerated,
         created_at=job.created_at,
         updated_at=job.updated_at,
     )

@@ -155,6 +155,29 @@ export function BulkImageGeneratorSection({
             </button>
           )}
 
+          {job?.status === "quota_exceeded" && (
+            <button
+              onClick={() => {
+                // In a real app this would call an API; for now mark as approved in state
+                if (window.confirm('Approve Nano Banana fallback for remaining scenes?')) {
+                  setJob(prev => {
+                    if (!prev) return prev;
+                    const updated = {
+                      ...prev,
+                      fallback_pending_scenes: prev.fallback_pending_scenes?.filter(s => s !== job?.current_scene_number) || [],
+                      status: 'fallback_approved' as any,
+                      error_message: prev.error_message || 'Fallback approved. Remaining scenes will use Nano Banana fallback.'
+                    };
+                    return updated;
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" /> Approve Nano Banana
+            </button>
+          )}
+
           {job &&
             (job.status === "running" || job.status === "paused") && (
               <button

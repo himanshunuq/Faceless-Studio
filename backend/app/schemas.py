@@ -395,6 +395,7 @@ class BulkImageJobRead(BaseModel):
     current_scene_number: int | None = None
     manifest_url: str = ""
     error_message: str = ""
+    fallback_pending_scenes: list[int] = Field(default_factory=list)
     scenes: list[BulkSceneStatusRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -444,6 +445,7 @@ class BulkVideoSceneStatusRead(BaseModel):
     video_format: str = ""
     file_size_bytes: int = 0
     error_message: str = ""
+    note: str = ""
     updated_at: str = ""
 
 
@@ -461,6 +463,7 @@ class BulkVideoJobRead(BaseModel):
     current_scene_number: int | None = None
     manifest_url: str = ""
     error_message: str = ""
+    regenerated_scenes: list[int] = Field(default_factory=list)
     scenes: list[BulkVideoSceneStatusRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

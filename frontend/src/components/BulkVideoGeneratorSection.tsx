@@ -246,6 +246,28 @@ export function BulkVideoGeneratorSection({
         </div>
       )}
 
+      {job && job.regenerated_scenes && job.regenerated_scenes.length > 0 && (
+        <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 text-xs text-sky-200">
+          <div className="flex flex-wrap items-start gap-2">
+            <Film className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-sky-100">
+                Regenerated scene image + revised Flow prompt: Scene{" "}
+                {job.regenerated_scenes.join(", ")}
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed">
+                The image was re-created for Google Flow constraints (clean focal
+                subject, no on-screen text/artifacts) and the animation prompt was
+                rewritten to start within the first second with a single camera
+                move. v1 assets are preserved as <code>_v1</code> files. Only this
+                scene is re-run when you Resume / Retry — other scenes are
+                untouched.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {job && (
         <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-slate-300">

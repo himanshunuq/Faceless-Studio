@@ -54,10 +54,18 @@ def atomic_write_json(target_path: Path, payload: dict | list) -> None:
 
 
 def _is_non_retryable_error(error_msg: str) -> bool:
-    low = error_msg.lower()
+    low = (error_msg or "").lower()
     return any(
         tok in low
         for tok in ("captcha", "verify you are human", "login required", "sign in", "rate limit", "too many requests", "access denied")
+    )
+
+
+def _is_quota_error(error_msg: str) -> bool:
+    low = (error_msg or "").lower()
+    return any(
+        tok in low
+        for tok in ("rate limit", "too many requests", "quota", "429", "resource_exhausted", "daily limit")
     )
 
 
@@ -158,6 +166,7 @@ def _to_job_read(job: BulkImageJob) -> BulkImageJobRead:
     completed = sum(1 for s in scenes if s.status == "completed")
     failed = sum(1 for s in scenes if s.status == "failed")
     pending = sum(1 for s in scenes if s.status in ("pending", "running"))
+    fallback_pending = [int(s.scene_number) for s in scenes if s.status == "pending"] if job.status == "quota_exceeded" else []
     return BulkImageJobRead(
         job_id=job.id,
         project_id=job.project_id,
@@ -171,6 +180,7 @@ def _to_job_read(job: BulkImageJob) -> BulkImageJobRead:
         current_scene_number=job.current_scene_number,
         manifest_url=job.manifest_url,
         error_message=job.error_message,
+        fallback_pending_scenes=fallback_pending,
         scenes=scenes,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -417,13 +427,25 @@ class ImageGenerationManager:
                         scene["status"] = "failed"
                         scene["error_message"] = last_err
                         scene["updated_at"] = _utcnow_iso()
-                        self._finalize_job_status(
-                            job_id,
-                            session_factory,
-                            "paused",
-                            scenes,
-                            f"Paused at Scene {scene_num}: {last_err}",
-                        )
+                        if _is_quota_error(last_err):
+                            for s in scenes:
+                                if s.get("status") not in ("completed",):
+                                    s["status"] = "pending"
+                            self._finalize_job_status(
+                                job_id,
+                                session_factory,
+                                "quota_exceeded",
+                                scenes,
+                                f"Meta AI daily quota exceeded at Scene {scene_num}. Approve fallback (Nano Banana) in dashboard to continue remaining scenes.",
+                            )
+                        else:
+                            self._finalize_job_status(
+                                job_id,
+                                session_factory,
+                                "paused",
+                                scenes,
+                                f"Paused at Scene {scene_num}: {last_err}",
+                            )
                         return
 
                     # Reset browser session if disconnected
@@ -541,6 +563,30 @@ class ImageGenerationManager:
         db.commit()
         db.refresh(job)
         return _to_job_read(job)
+
+    def approve_fallback(
+        self,
+        job_id: str,
+        db: Session,
+        session_factory: sessionmaker,
+        run_in_background: bool = True,
+    ) -> BulkImageJobRead:
+        job = db.get(BulkImageJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Bulk image job not found")
+        if job.status != "quota_exceeded":
+            raise HTTPException(status_code=409, detail=f"Job is not awaiting fallback approval (status '{job.status}').")
+        scenes = json.loads(job.scenes_state_json or "[]")
+        for sc in scenes:
+            if sc.get("status") == "pending":
+                sc["status"] = "fallback_approved"
+                sc["error_message"] = "Approved for Nano Banana fallback generation."
+        job.scenes_state_json = json.dumps(scenes, ensure_ascii=False)
+        job.status = "fallback_approved"
+        job.error_message = "Fallback approved by user. Remaining scenes will be generated via Nano Banana."
+        db.commit()
+        db.refresh(job)
+        return self.get_job(job_id, db)
 
     def resume_job(
         self,
