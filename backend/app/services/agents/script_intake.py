@@ -435,6 +435,8 @@ class Agent1ScriptIntakeService:
             "- improvement_report: {strengths, weaknesses, changes_made, why_changed, assumptions, unverified_claims}\n"
             "- revised_script: string containing EXACT 6 ordered phase markers [DECLARE], [ASSESSMENT], [ISOLATE], [PROCESS], [BUILD], [REVEAL] in natural spoken Hindi Devanagari (55-60s max).\n"
             "Keep [REVEAL] strictly as the story's own payoff/conclusion. Do NOT put like/comment/share/follow/subscribe CTA lines inside [REVEAL] — any short CTA is appended separately AFTER the story finishes.\n"
+            "STRICT FACT-CHECK RULE: Flag any unverified, viral, or exaggerated claim (e.g. '3,000-year-old honey found still edible', '0% water/humidity') in factual_claims_to_verify/unverified_claims, and frame uncertain legends honestly (e.g. as a popular story/claim) with scientifically accurate phrasing (e.g. 'very low water content', never '0%').\n"
+            "Keep each scene line concise for its clip duration (about 8-14 Hindi words per 6s scene) so narration never rushes or gets truncated.\n"
             "Do NOT invent unrelated mascot characters (like TunTun/Kallu/crows) unless present in the original input."
         )
 

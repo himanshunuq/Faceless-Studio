@@ -203,7 +203,10 @@ def build_claude_editor_prompt(
         "Apply subtle, consistent warm color grading across every clip so lighting feels cohesive from start to finish.",
         "3. **Highest Output Quality:** Export vertical 9:16 at **1080×1920** (Lanczos upscale + subtle unsharp filter), "
         "30 fps, H.264 (`libx264`, `yuv420p`, CRF 18, `+faststart`), AAC 192 kbps stereo 48 kHz.",
-        "4. **Clean Visuals:** No watermarks, no cluttered text overlays, keep the ending warm and crisp.",
+        "4. **Clean Visuals:** No watermarks, no cluttered text overlays, keep the ending warm and crisp. "
+        "Inspect every clip for accidental baked-in wrong text, numbers, percentages, or labels (e.g. '0% Humidity') and cleanly blur/mask them out before final export.",
+        "5. **Narration Accuracy & No Duplicates:** Never repeat or speak an identical narration line across two scenes. "
+        "Verify factual claims briefly (if a viral claim is unverified, frame it accurately as a popular claim) and keep each spoken line naturally paced inside its scene window.",
         "",
         "### Scene-by-Scene Timeline & Audio Guide",
         "\n".join(timeline_lines) if timeline_lines else f"- Combine all {len(video_clips)} clips sequentially.",

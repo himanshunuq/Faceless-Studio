@@ -520,7 +520,9 @@ class ScenePlanningAgent:
 
 
 _IMAGE_PROMPT_NO_TEXT_SUFFIX = (
-    "No text, no titles, no subtitles, no badges, no logos, no UI overlays, no watermarks."
+    "No text, no numbers, no percentages, no measurement labels, no gauges, no charts, "
+    "no infographics, no HUD readouts, no captions, no titles, no subtitles, no badges, "
+    "no logos, no UI overlays, no watermarks."
 )
 
 _META_LABEL_PATTERNS = (
@@ -569,8 +571,10 @@ def _sanitize_image_prompt_text(text: str, story_title: str = "") -> str:
 
 _BASE_NEGATIVE_PROMPT = (
     "no text, no watermark, no logo, no extra main character, "
+    "no numbers, no percentages, no labels, no charts, no gauges, no infographics, no HUD readouts, "
     "no titles, no subtitles, no badges, no logos, no UI overlays, no watermarks, "
-    "text, titles, subtitles, badges, logos, UI overlays, watermarks, "
+    "text, numbers, percentages, labels, charts, gauges, infographics, captions, "
+    "titles, subtitles, badges, logos, UI overlays, watermarks, "
     "signatures, blurry, low resolution, extra wings, extra beaks, extra limbs, extra eyes, "
     "deformed anatomy, inconsistent character colors, duplicate characters, cropped heads, missing body parts"
 )

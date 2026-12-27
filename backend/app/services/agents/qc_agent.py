@@ -415,24 +415,39 @@ class FinalQualityControlAgent:
             )
         )
 
-        # 7. No two consecutive identical scenes
+        # 7. No duplicate/repeated dialogue or consecutive identical scenes
         dup_scenes: list[int] = []
-        for idx in range(1, len(scenes)):
-            prev_sc, cur_sc = scenes[idx - 1], scenes[idx]
-            if (
-                str(prev_sc.get("camera_angle", "")).strip() == str(cur_sc.get("camera_angle", "")).strip()
-                and str(prev_sc.get("character_actions", "")).strip() == str(cur_sc.get("character_actions", "")).strip()
-                and str(prev_sc.get("dialogue_hindi", "")).strip() == str(cur_sc.get("dialogue_hindi", "")).strip()
-            ):
-                dup_scenes.append(idx + 1)
+        seen_dialogue: dict[str, int] = {}
+        for idx, sc in enumerate(scenes, start=1):
+            dlg_key = re.sub(
+                r"\s+",
+                " ",
+                str(sc.get("dialogue_hindi") or sc.get("narration_text") or "").strip().rstrip("।.!? "),
+            ).lower()
+            if dlg_key and dlg_key in seen_dialogue:
+                dup_scenes.append(idx)
+                critical_errors.append(
+                    f"Scene {idx} repeats the exact narration/dialogue line from Scene {seen_dialogue[dlg_key]}."
+                )
+            elif dlg_key:
+                seen_dialogue[dlg_key] = idx
+            if idx > 1:
+                prev_sc = scenes[idx - 2]
+                if (
+                    str(prev_sc.get("camera_angle", "")).strip() == str(sc.get("camera_angle", "")).strip()
+                    and str(prev_sc.get("character_actions", "")).strip() == str(sc.get("character_actions", "")).strip()
+                    and str(prev_sc.get("dialogue_hindi", "")).strip() == str(sc.get("dialogue_hindi", "")).strip()
+                    and idx not in dup_scenes
+                ):
+                    dup_scenes.append(idx)
         checklist.append(
             QcChecklistItem(
                 key="no_consecutive_identical_scenes",
-                label="No two consecutive identical scenes",
+                label="No duplicate dialogue or consecutive identical scenes",
                 passed=len(dup_scenes) == 0,
-                reason="" if not dup_scenes else f"Consecutive identical scenes: {dup_scenes}",
+                reason="" if not dup_scenes else f"Duplicate dialogue or identical scenes: {dup_scenes}",
                 failed_scenes=dup_scenes,
-                target_agent="agent4" if dup_scenes else "",
+                target_agent="storyboard" if dup_scenes else "",
             )
         )
 
@@ -480,6 +495,10 @@ class FinalQualityControlAgent:
                 target_agent="" if bgm_ok else "audio",
             )
         )
+
+        # Re-evaluate final status after checklist critical errors (e.g. duplicate dialogue)
+        if critical_errors or overall_score < 70:
+            qc_status = "FAIL"
 
         return FinalQcReport(
             qc_status=qc_status,

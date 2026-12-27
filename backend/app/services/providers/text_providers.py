@@ -650,7 +650,7 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
     phases = handoff.get("phases", [])
 
     # Build expanded scene specs: 8x7s=56s or 10x6s=60s when target_dur >= 55; else 1 scene per phase
-    expanded: list[tuple[dict, int, str]] = []
+    expanded: list[tuple[dict, int, int, int, str]] = []
     if target_dur >= 55 and len(phases) == 6:
         if target_dur >= 59:
             # 10 scenes x 6s = 60s
@@ -663,16 +663,17 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
         for p_idx, phase in enumerate(phases):
             c = counts[p_idx]
             for sub in range(c):
-                expanded.append((phase, per_dur, f"part {sub + 1}/{c}" if c > 1 else ""))
+                expanded.append((phase, per_dur, sub, c, f"part {sub + 1}/{c}" if c > 1 else ""))
     else:
         for phase in phases:
-            expanded.append((phase, int(phase["duration_seconds"]), ""))
+            expanded.append((phase, int(phase["duration_seconds"]), 0, 1, ""))
 
     total_scenes = len(expanded)
     scenes: list[dict] = []
     prev_end_pose = "Character resting calmly in starting environment"
+    seen_lines: set[str] = set()
 
-    for idx, (phase, sc_dur, part_tag) in enumerate(expanded, start=1):
+    for idx, (phase, sc_dur, part_sub, part_total, part_tag) in enumerate(expanded, start=1):
         pname = phase["phase_name"]
         cam, light = camera_shots[(idx - 1) % len(camera_shots)]
 
@@ -709,19 +710,41 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
 
         dlgs = phase.get("dialogues") or []
         narr_parts = _split_hindi_sentences(phase.get("narration", ""))
-        if idx == total_scenes and handoff.get("seekh") and not dlgs:
-            dialogue_hindi = str(handoff["seekh"]).strip()
-            speaker = "narrator"
-        elif dlgs and (part_tag == "" or part_tag.endswith("2/2")):
+        if dlgs and (part_total == 1 or part_sub == part_total - 1):
             dialogue_hindi = str(dlgs[0].get("line", "")).strip()
             speaker = str(dlgs[0].get("speaker", "narrator")).strip() or "narrator"
-        else:
-            if part_tag.startswith("part 2") and len(narr_parts) == 1:
-                dialogue_hindi = f"आगे देखिए, {narr_parts[0]} — अब कहानी में बड़ा मोड़ आने वाला है!"
+        elif narr_parts:
+            # Distribute ALL sentences evenly across part_total sub-scenes so zero lines are dropped
+            n_sents = len(narr_parts)
+            start_i = (part_sub * n_sents) // part_total
+            end_i = ((part_sub + 1) * n_sents) // part_total
+            chunk = narr_parts[start_i:end_i]
+            if chunk:
+                dialogue_hindi = "। ".join(s.rstrip("।.!? ") for s in chunk if s.strip())
+            elif part_sub == part_total - 1 and idx == total_scenes and handoff.get("seekh"):
+                seekh_cand = str(handoff["seekh"]).strip()
+                norm_seekh = re.sub(r"\s+", " ", seekh_cand.rstrip("।.!? ")).lower()
+                if norm_seekh not in seen_lines:
+                    dialogue_hindi = seekh_cand
+                else:
+                    dialogue_hindi = "यही इस पूरी कहानी की सबसे बड़ी सीख है।"
             else:
-                part_i = 0 if not part_tag.startswith("part 2") else min(1, len(narr_parts) - 1)
-                dialogue_hindi = narr_parts[part_i] if narr_parts else phase.get("narration", "")
+                dialogue_hindi = f"और यही बात इस कहानी को और भी खास बनाती है।"
             speaker = "narrator"
+        else:
+            dialogue_hindi = str(phase.get("narration", "")).strip()
+            speaker = "narrator"
+
+        # Final guard: never repeat the exact same narration/dialogue line twice across scenes
+        norm_line = re.sub(r"\s+", " ", dialogue_hindi.rstrip("।.!? ")).lower()
+        if norm_line and norm_line in seen_lines:
+            if idx == total_scenes:
+                dialogue_hindi = "यही थी इस कहानी की असली सीख — अब इसे अपने दोस्तों के साथ ज़रूर सोचें।"
+            else:
+                dialogue_hindi = f"आगे देखिए, अब कहानी में अगला बड़ा मोड़ आता है।"
+            norm_line = re.sub(r"\s+", " ", dialogue_hindi.rstrip("।.!? ")).lower()
+        if norm_line:
+            seen_lines.add(norm_line)
 
         emotion_map = {
             "hook": "curious",
@@ -751,7 +774,7 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
                 "order_index": idx,
                 "story_phase": pname,
                 "phase": c_phase,
-                "title": f"{pname.title()} — {phase.get('story_purpose', '')[:36]}".strip(" —"),
+                "title": f"{pname.title()} ({part_tag})" if part_tag else pname.title(),
                 "narration_text": dialogue_hindi,
                 "dialogue_hindi": dialogue_hindi,
                 "speaker": speaker,
