@@ -116,3 +116,40 @@ def test_agent7_prompt_includes_accuracy_and_clean_visual_guards() -> None:
     assert "0% Humidity" in prompt
     assert "Never repeat or speak an identical narration line" in prompt
     assert "Verify factual claims" in prompt
+
+
+def test_tardigrade_script_strips_english_cta_from_reveal() -> None:
+    tardigrade_input = (
+        "Imagine being so tough that you could survive in outer space without a spacesuit. "
+        "Meet the tardigrade, also known as the water bear. "
+        "This tiny creature is smaller than a grain of sand, but it’s basically indestructible. "
+        "It can survive freezing cold, boiling heat, and even radiation levels that would wipe out humans. "
+        "And here’s the craziest part: when things get too dry, it curls up into a dry ball, shuts down its body, and goes into a deep sleep called a \"tun\" state. "
+        "Tell us in the comments, and follow Gyaan Ke Golu for more fun facts!"
+    )
+    revised = _deterministic_revised_script(
+        original_input=tardigrade_input,
+        title="Tardigrade",
+        content_type="science_fact",
+    )
+    reveal_line = [ln for ln in revised.splitlines() if ln.startswith("[REVEAL]")][0]
+    assert "comment" not in reveal_line.lower()
+    assert "follow" not in reveal_line.lower()
+    assert "gyaan ke golu" not in reveal_line.lower()
+    assert reveal_line != "[REVEAL] ।"
+
+
+def test_reveal_keeps_real_conclusion_sentence_and_drops_trailing_cta() -> None:
+    mixed = (
+        "Hook line. Setup line. Twist line. Process line. Build line. "
+        "That is how the water bear survives decades without water. "
+        "Tell us in the comments, and follow Gyaan Ke Golu for more fun facts!"
+    )
+    revised = _deterministic_revised_script(
+        original_input=mixed,
+        title="Tardigrade",
+        content_type="science_fact",
+    )
+    reveal_line = [ln for ln in revised.splitlines() if ln.startswith("[REVEAL]")][0]
+    assert "water bear survives decades" in reveal_line
+    assert "gyaan ke golu" not in reveal_line.lower()

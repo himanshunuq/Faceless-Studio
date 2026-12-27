@@ -329,6 +329,47 @@ def _deterministic_analysis(original_input: str, content_type: str) -> dict[str,
     }
 
 
+_CTA_SENTENCE_RE = re.compile(
+    r"("
+    r"\btell us in the comments\b|"
+    r"\bcomment\s+below\b|\bleave a comment\b|\bin the comments\b|"
+    r"\bfollow\s+(?:gyaan\s*ke\s*golu|us|for more)\b|"
+    r"\blike\s+and\s+(?:subscribe|share|follow)\b|"
+    r"\bsubscribe\s+(?:to|for|now)\b|"
+    r"\bdon'?t forget to\s+(?:like|subscribe|follow)\b|"
+    r"\bgyaan\s*ke\s*golu\b|\bgyaankegolu\b|"
+    r"ज्ञान\s*के\s*गोलू|"
+    r"कमेंट(?:्स)?\s*में\s*बता|"
+    r"लाइक\s*(?:करें|और\s*(?:शेयर|सब्सक्राइब))|"
+    r"सब्सक्राइब\s*करें|"
+    r"फ़ॉलो\s*करें|"
+    r"शेयर\s*करें"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _is_cta_sentence(text: str) -> bool:
+    return bool(_CTA_SENTENCE_RE.search(text or ""))
+
+
+def _strip_cta_from_reveal(script_text: str) -> str:
+    """Remove any CTA sentences that leaked into the [REVEAL] phase."""
+    out_lines: list[str] = []
+    for line in (script_text or "").splitlines():
+        if line.strip().startswith("[REVEAL]"):
+            body = line.strip()[len("[REVEAL]") :].strip()
+            sents = [s.strip() for s in re.split(r"[।.!?]+", body) if s.strip()]
+            clean_sents = [s for s in sents if not _is_cta_sentence(s)]
+            if clean_sents:
+                out_lines.append("[REVEAL] " + "। ".join(clean_sents) + "।")
+            else:
+                out_lines.append("[REVEAL] यही इस कहानी का सबसे बड़ा निष्कर्ष है।")
+        else:
+            out_lines.append(line)
+    return "\n".join(out_lines)
+
+
 def _deterministic_revised_script(
     original_input: str,
     title: str,
@@ -353,18 +394,27 @@ def _deterministic_revised_script(
                 lines.append(f"[{phase}] {title.strip() or phase}")
         return "\n".join(lines)
 
-    # 2) Strip markdown titles & metadata lines before sentence splitting
+    # 2) Strip markdown titles, metadata lines, and any trailing CTA sentences before splitting
     cleaned = _strip_script_metadata(original_input or "")
-    sentences = [s.strip() for s in re.split(r"[।.!?\n]+", cleaned) if s.strip()]
+    raw_sentences = [s.strip() for s in re.split(r"[।.!?\n]+", cleaned) if s.strip()]
+    sentences = [s for s in raw_sentences if not _is_cta_sentence(s)]
     if not sentences:
         sentences = [title.strip() or "एक रोचक कहानी"]
 
-    s_hook = sentences[0]
-    s_mid = sentences[1] if len(sentences) > 1 else s_hook
-    s_iso = sentences[2] if len(sentences) > 2 else s_mid
-    s_proc = sentences[3] if len(sentences) > 3 else s_iso
-    s_build = sentences[4] if len(sentences) > 4 else s_proc
-    s_end = sentences[-1] if len(sentences) >= 2 else "यही इस कहानी की सबसे बड़ी सीख है।"
+    if len(sentences) >= 6:
+        s_hook, s_mid, s_iso, s_proc, s_build = sentences[:5]
+        s_end = "। ".join(sentences[5:])
+    else:
+        s_hook = sentences[0]
+        s_mid = sentences[1] if len(sentences) > 1 else s_hook
+        s_iso = sentences[2] if len(sentences) > 2 else s_mid
+        s_proc = sentences[3] if len(sentences) > 3 else s_iso
+        s_build = sentences[4] if len(sentences) > 4 else s_proc
+        s_end = (
+            "यही वजह है कि यह सच जितना अनोखा है, उतना ही हैरान करने वाला भी है"
+            if len(sentences) >= 5
+            else "यही इस कहानी की सबसे बड़ी सीख है"
+        )
 
     note_suffix = f" ({change_request_notes.strip()[:80]})" if change_request_notes.strip() else ""
     hook_prefix = "क्या आपने कभी सोचा है — " if not s_hook.startswith("क्या") else ""
@@ -451,7 +501,7 @@ class Agent1ScriptIntakeService:
             return (
                 parsed["analysis"],
                 parsed["improvement_report"],
-                parsed["revised_script"].strip(),
+                _strip_cta_from_reveal(parsed["revised_script"].strip()),
                 "gemini",
             )
 
