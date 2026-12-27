@@ -857,14 +857,25 @@ class AnimationPromptAgent:
 
     async def refine(self, scene_title: str, image_prompt: str, duration_seconds: int = 5) -> tuple[dict[str, str], str]:
         prompt = (
-            f"Generate an image-to-video motion prompt (Google Flow / Veo) for '{scene_title}' ({duration_seconds}s).\n"
+            f"Generate an image-to-video motion prompt (Google Flow / Veo) for '{scene_title}' ({duration_seconds}s, vertical 9:16).\n"
+            "Follow Google Cloud's official Veo prompt anatomy: Subject, single concrete Action (one unified moment, no multi-arc sequence), "
+            "Scene/Context, Camera angle + single smooth movement (e.g. slow push-in, macro arc, tracking pan), "
+            "Lighting/Mood/Style, and explicit negative guidance (no text, no numbers, no watermarks, no quote bubbles).\n"
+            "If dialogue is included, use a colon without quotation marks (e.g. Speaker says: line).\n"
             f"Base image: {image_prompt}\nReturn JSON with key: video_prompt."
         )
         parsed, status = await shared_gemini_service.generate_json(self.name, prompt)
         if isinstance(parsed, dict) and parsed.get("video_prompt"):
             return parsed, "gemini"
         return (
-            {"video_prompt": f"Smooth cinematic push-in with subtle particle motion, {duration_seconds} seconds"},
+            {
+                "video_prompt": (
+                    f"Duration: {duration_seconds} seconds. Vertical 9:16. "
+                    "Single continuous cinematic moment with smooth slow push-in, shallow depth of field, "
+                    "consistent lighting, and subtle natural ambient motion. "
+                    "Avoid: no text, no numbers, no percentages, no watermark, no speech bubbles, no frozen subject."
+                )
+            },
             f"fallback ({status})",
         )
 
@@ -908,8 +919,12 @@ class AnimationPromptAgent:
             for idx, sc in enumerate(scenes, start=1)
         ]
         prompt = (
-            f"Generate image-to-video animation specs for {len(scenes)} scenes, preserving each scene's image and duration_seconds.\n"
-            "Animate ONLY characters in character_ids and objects in object_ids (never animate absent characters/objects).\n"
+            f"Generate Google Veo / Flow image-to-video animation specs for {len(scenes)} scenes, preserving each scene's image, duration_seconds, and vertical {handoff_model.aspect_ratio} aspect ratio.\n"
+            "Follow Google Cloud's official Video Generation Prompt Guide strictly:\n"
+            "1. Structure every scene around: Subject (specific who/what), Action (ONE concrete unified moment with verbs suited to the clip length — never cram A-then-B-then-C multi-arc stories into one short clip), Scene/Context, Camera angle + single smooth movement (e.g. slow push-in, pan, arc shot, tracking shot, rack focus, shallow depth of field), Lighting/Mood, and Artistic Style.\n"
+            "2. Use concrete, specific visual language — no conversational filler words ('I envision', 'kind of', 'like').\n"
+            "3. Never include quotation marks around spoken dialogue (use colon format: Speaker says: line) to prevent rendered text bubbles.\n"
+            "4. Animate ONLY characters in character_ids and objects in object_ids (never animate absent characters/objects).\n"
             f"Scenes:\n{_json.dumps(compact, ensure_ascii=False, indent=2)}\n\n"
             "Return strict JSON array (one per scene) with keys: order_index, start_pose, character_movement, "
             "object_motion, environmental_motion, camera_movement, motion_pacing, end_pose, transition_continuity."
@@ -978,10 +993,11 @@ class AnimationPromptAgent:
             clean_char_move = _sanitize_image_prompt_text(char_move, story_title)
             clean_dlg = re.sub(r"(?i)subscribe[^.।!]*[.।!]?", "", str(updated.get("dialogue_hindi") or "")).strip()
 
+            lighting_env = _sanitize_image_prompt_text(str(updated.get("lighting_environment") or ""), story_title)
             parts = [
-                f"Duration: {dur} seconds.",
+                f"Duration: {dur} seconds ({handoff_model.aspect_ratio} vertical).",
                 f"Start Pose: {start_pose}.",
-                f"Action starts in the first second: {clean_char_move or char_move}.",
+                f"Action starts in the first second (single unified moment): {clean_char_move or char_move}.",
             ]
             if char_lock:
                 parts.append(f"Visible Characters: {char_lock}.")
@@ -997,9 +1013,11 @@ class AnimationPromptAgent:
                 words = clean_dlg.split()
                 if len(words) > 12:
                     clean_dlg = " ".join(words[:12])
-                if clean_dlg and spk.lower() != "narrator":
+                # Official Veo/Gemini guide: use colon format WITHOUT quotation marks to prevent text bubbles
+                clean_dlg_no_quotes = clean_dlg.replace('"', "").replace("“", "").replace("”", "").strip()
+                if clean_dlg_no_quotes and spk.lower() != "narrator":
                     audio_rule = (
-                        f"Hindi Dialogue ({spk}, {emo}): \"{clean_dlg}\". "
+                        f"{spk} ({emo}) says: {clean_dlg_no_quotes}. "
                         "mouth moves in sync with the Hindi dialogue, one speaker at a time"
                     )
                 else:
@@ -1007,6 +1025,8 @@ class AnimationPromptAgent:
             else:
                 audio_rule = "no speech, no voices, ambient sound only, mouth closed"
 
+            if lighting_env:
+                parts.append(f"Lighting & Mood: {lighting_env}.")
             parts.extend([
                 f"Environment: {env_move}.",
                 f"Camera (single move): {cam_move}.",
@@ -1014,7 +1034,7 @@ class AnimationPromptAgent:
                 f"End Pose: {end_pose}.",
                 f"Transition: {trans}.",
                 f"Audio & Lip Sync: {audio_rule}.",
-                "Avoid: no text, no watermark, no subscribe button, no extra characters, no changed face, no frozen character.",
+                "Avoid: no text, no numbers, no percentages, no labels, no speech bubbles, no quote marks, no watermark, no subscribe button, no extra characters, no changed face, no frozen character.",
             ])
 
             video_prompt_str = " ".join(parts)

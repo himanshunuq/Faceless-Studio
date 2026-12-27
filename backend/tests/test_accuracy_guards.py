@@ -9,6 +9,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from app.services.agents import (
+    AnimationPromptAgent,
     ImagePromptAgent,
     _BASE_NEGATIVE_PROMPT,
     _IMAGE_PROMPT_NO_TEXT_SUFFIX,
@@ -172,3 +173,31 @@ def test_single_sentence_phases_never_collide_on_fallback_lines() -> None:
     assert len(scenes) == 10
     lines = [s["dialogue_hindi"].strip() for s in scenes]
     assert len(lines) == len(set(lines)), f"Duplicate fallback lines found: {lines}"
+
+
+def test_animation_prompt_follows_google_veo_prompt_guide() -> None:
+    handoff = build_handoff_from_approved_script(
+        title="Honey & Egyptian Tombs",
+        approved_script=_HONEY_SCRIPT,
+        language="hindi",
+    )
+    handoff["target_duration_seconds"] = 60
+    scenes = fallback_structured_storyboard(handoff, "3D cartoon")
+    scenes[0]["speaker"] = "explorer"
+    scenes[0]["dialogue_hindi"] = '"यह शहद तो आज भी ताज़ा है!"'
+    with patch(
+        "app.services.providers.gemini_service.shared_gemini_service.generate_json",
+        new=AsyncMock(return_value=(None, "mocked")),
+    ):
+        anim_scenes, _ = asyncio.run(
+            AnimationPromptAgent().enrich_storyboard(scenes, handoff, audio_mode="character_voice")
+        )
+    vp = anim_scenes[0]["video_prompt"]
+    assert "9:16 vertical" in vp
+    assert "single unified moment" in vp
+    assert "Lighting & Mood:" in vp
+    assert "explorer (" in vp and "says: यह शहद तो आज भी ताज़ा है!" in vp
+    assert 'says: "' not in vp
+    assert "no speech bubbles" in vp
+    assert "no numbers, no percentages" in vp
+    assert "mouth moves in sync with the Hindi dialogue" in vp
