@@ -8,6 +8,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import (
     Asset,
+    BulkAudioJob,
     BulkImageJob,
     BulkVideoJob,
     CharacterProfile,
@@ -15,6 +16,7 @@ from app.models import (
     OrchestrationJob,
     Project,
     Scene,
+    ScriptDraft,
     VideoRetryApprovalToken,
 )
 from app.schemas import DashboardStats, ProjectCreate, ProjectRead, ProjectStatus, ProjectUpdate
@@ -156,15 +158,17 @@ def clear_all_studio_data(payload: ClearAllRequest, db: Session = Depends(get_db
     if not payload.confirm:
         raise HTTPException(status_code=400, detail="Explicit confirm=true required to clear all studio data.")
     db.execute(delete(VideoRetryApprovalToken))
+    db.execute(delete(BulkAudioJob))
     db.execute(delete(BulkVideoJob))
     db.execute(delete(BulkImageJob))
     db.execute(delete(OrchestrationJob))
     db.execute(delete(ExportJob))
+    db.execute(delete(ScriptDraft))
     db.execute(delete(Asset))
     db.execute(delete(Scene))
     db.execute(delete(Project))
     db.commit()
-    for folder in ("output", "videos", "generated"):
+    for folder in ("output", "videos", "generated", "audio", "exports"):
         _safe_rmtree_under_media(folder)
     return {"status": "cleared"}
 

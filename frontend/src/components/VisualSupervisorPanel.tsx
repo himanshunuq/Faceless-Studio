@@ -55,6 +55,7 @@ export function VisualSupervisorPanel({ projectId }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedScene, setExpandedScene] = useState<number | null>(null);
+  const [lastScannedAt, setLastScannedAt] = useState<string | null>(null);
 
   async function loadSummary(pid: number) {
     setLoading(true);
@@ -64,6 +65,7 @@ export function VisualSupervisorPanel({ projectId }: Props) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as SupervisorSummary;
       setSummary(data);
+      setLastScannedAt(new Date().toLocaleTimeString());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load Visual Guard");
     } finally {
@@ -99,15 +101,22 @@ export function VisualSupervisorPanel({ projectId }: Props) {
             Credit-Safe (0 credits)
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => loadSummary(projectId)}
-          disabled={loading}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Re-scan
-        </button>
+        <div className="flex items-center gap-2">
+          {lastScannedAt && (
+            <span className="text-[11px] text-slate-400">
+              Scanned {lastScannedAt}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => loadSummary(projectId)}
+            disabled={loading}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            {loading ? "Scanning..." : "Re-scan"}
+          </button>
+        </div>
       </div>
 
       {error && (

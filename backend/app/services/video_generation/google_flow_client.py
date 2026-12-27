@@ -355,37 +355,97 @@ class GoogleFlowClient:
         tile_img = page.locator(f"img[src='{new_tile_src}']").first
         if await tile_img.count() == 0:
             return False
-        await tile_img.scroll_into_view_if_needed()
-        await tile_img.hover()
-        await asyncio.sleep(0.5)
 
-        # Find the tile card container that holds 'More options' and 'Animate' buttons
-        tile_card = tile_img.locator(
-            "xpath=ancestor::*[.//button[@aria-label='More options']][1]"
-        ).first
+        # Allow Angular tile action overlay to finish mounting after upload
+        await asyncio.sleep(0.8)
 
-        # Primary (exact user workflow): click 3-dot menu ('More options') -> click 'Animate'
-        more_btn = tile_card.locator("button[aria-label='More options']").first
-        if await more_btn.count() > 0 and await more_btn.is_visible():
-            await more_btn.click()
-            await asyncio.sleep(0.5)
-            menu_pane = page.locator(".cdk-overlay-pane").last
-            animate_item = menu_pane.locator(
-                "[role='menuitem']:has-text('Animate'), button:has-text('Animate')"
-            ).first
-            if await animate_item.count() > 0 and await animate_item.is_visible():
-                await animate_item.click()
-                await asyncio.sleep(0.9)
-                return True
-            await page.keyboard.press("Escape")
-            await asyncio.sleep(0.2)
+        more_selectors = (
+            "button[aria-label='More options']",
+            "button[aria-label*='More options' i]",
+            "button[aria-label*='More actions' i]",
+            "button:has(mat-icon:text('more_vert'))",
+            "button:has-text('more_vert')",
+        )
+        animate_menu_sel = (
+            ".cdk-overlay-pane [role='menuitem']:has-text('Animate'), "
+            ".cdk-overlay-pane [role='menu'] button:has-text('Animate'), "
+            ".cdk-overlay-pane button:has-text('Animate')"
+        )
 
-        # Fallback: direct 'Animate' icon button on the same tile
-        direct_animate = tile_card.locator("button[aria-label='Animate']").first
-        if await direct_animate.count() > 0 and await direct_animate.is_visible():
-            await direct_animate.click()
-            await asyncio.sleep(0.9)
-            return True
+        for attempt in range(3):
+            try:
+                await tile_img.scroll_into_view_if_needed()
+                await tile_img.hover()
+                await asyncio.sleep(0.5 + attempt * 0.25)
+
+                tile_card = tile_img.locator(
+                    "xpath=ancestor::*[.//button[@aria-label='More options' "
+                    "or contains(@aria-label, 'More options') "
+                    "or contains(@aria-label, 'More actions') "
+                    "or contains(@aria-label, 'Animate') "
+                    "or contains(., 'more_vert')]][1]"
+                ).first
+                if await tile_card.count() > 0:
+                    try:
+                        await tile_card.hover()
+                        await asyncio.sleep(0.35)
+                    except Exception:
+                        pass
+
+                # 1) Direct 'Animate' icon button on the same tile (if exposed on hover)
+                if await tile_card.count() > 0:
+                    direct_animate = tile_card.locator(
+                        "button[aria-label='Animate'], button[aria-label*='Animate' i]"
+                    ).first
+                    if await direct_animate.count() > 0:
+                        try:
+                            if await direct_animate.is_visible():
+                                await direct_animate.click(timeout=5000)
+                                await asyncio.sleep(0.9)
+                                return True
+                        except Exception:
+                            pass
+
+                # 2) Primary workflow: click 3-dot menu -> click 'Animate' across all overlays
+                scope = tile_card if await tile_card.count() > 0 else page
+                more_btn = None
+                for sel in more_selectors:
+                    cand = scope.locator(sel).first
+                    if await cand.count() > 0:
+                        more_btn = cand
+                        break
+
+                if more_btn is not None:
+                    try:
+                        await more_btn.click(timeout=5000)
+                    except Exception:
+                        await more_btn.click(force=True, timeout=5000)
+                    await asyncio.sleep(0.55)
+                    animate_item = page.locator(animate_menu_sel).first
+                    if await animate_item.count() > 0 and await animate_item.is_visible():
+                        await animate_item.click(timeout=5000)
+                        await asyncio.sleep(0.9)
+                        return True
+                    await page.keyboard.press("Escape")
+                    await asyncio.sleep(0.25)
+
+                # 3) Fallback: right-click context menu on the exact uploaded tile
+                try:
+                    await tile_img.click(button="right", timeout=4000)
+                    await asyncio.sleep(0.5)
+                    animate_item = page.locator(animate_menu_sel).first
+                    if await animate_item.count() > 0 and await animate_item.is_visible():
+                        await animate_item.click(timeout=5000)
+                        await asyncio.sleep(0.9)
+                        return True
+                    await page.keyboard.press("Escape")
+                    await asyncio.sleep(0.25)
+                except Exception:
+                    pass
+            except Exception as exc:
+                logger.warning("Tile Animate attach attempt %d failed: %s", attempt + 1, exc)
+                await asyncio.sleep(0.5)
+
         return False
 
     async def _upload_scene_image(self, page, img_file: Path) -> None:
@@ -582,19 +642,74 @@ class GoogleFlowClient:
                 "Uploaded image was not attached to Google Flow Start frame; aborting before Generate."
             )
 
-        expected_dh = compute_dhash_from_file(img_file)
-        if expected_dh is not None and hasattr(attached_thumb, "screenshot"):
-            try:
-                thumb_bytes = await attached_thumb.screenshot()
-                actual_dh = compute_dhash_from_bytes(thumb_bytes)
-                if actual_dh is not None and hamming_distance(expected_dh, actual_dh) > 18:
-                    raise FlowPreSubmitError(
-                        "Attached Start frame thumbnail does not match scene image (dHash mismatch); aborting before Generate."
+        # Ensure the attached <img> finished loading before taking a dHash screenshot
+        if hasattr(attached_thumb, "evaluate"):
+            for _ in range(6):
+                try:
+                    loaded = await attached_thumb.evaluate(
+                        "el => Boolean(el && el.complete && el.naturalWidth > 0)"
                     )
-            except FlowPreSubmitError:
-                raise
-            except Exception as exc:
-                logger.warning("Start thumbnail dHash verification skipped: %s", exc)
+                    if loaded:
+                        break
+                except Exception:
+                    break
+                await asyncio.sleep(0.4)
+
+        # 1) Exact asset URL match: if mounted chip uses the exact newly uploaded tile URL, skip flaky chip screenshot dHash
+        attached_src = ""
+        if hasattr(attached_thumb, "get_attribute"):
+            try:
+                attached_src = (await attached_thumb.get_attribute("src")) or ""
+            except Exception:
+                attached_src = ""
+
+        def _flow_asset_key(u: str) -> str:
+            if not u:
+                return ""
+            base = u.split("?")[0].strip()
+            return base
+
+        src_verified = False
+        if new_tile_src and attached_src:
+            k_new = _flow_asset_key(new_tile_src)
+            k_att = _flow_asset_key(attached_src)
+            if k_new and k_att and (k_new == k_att or k_new in attached_src or k_att in new_tile_src):
+                src_verified = True
+
+        # 2) Perceptual dHash fallback — prefer fetching raw image bytes (no CSS crop/overlay) over DOM screenshot
+        if not src_verified:
+            expected_dh = compute_dhash_from_file(img_file)
+            expected_crop_dh = compute_dhash_from_file(img_file, center_crop_square=True)
+            if expected_dh is not None and (attached_src or hasattr(attached_thumb, "screenshot")):
+                try:
+                    thumb_bytes = b""
+                    if attached_src.startswith("http") and hasattr(page, "request"):
+                        try:
+                            resp = await page.request.get(attached_src, timeout=10000)
+                            if resp.ok:
+                                thumb_bytes = await resp.body()
+                        except Exception:
+                            thumb_bytes = b""
+                    if not thumb_bytes and hasattr(attached_thumb, "screenshot"):
+                        thumb_bytes = await attached_thumb.screenshot()
+                    actual_dh = compute_dhash_from_bytes(thumb_bytes)
+                    if actual_dh is not None:
+                        dist_full = hamming_distance(expected_dh, actual_dh)
+                        dist_crop = (
+                            hamming_distance(expected_crop_dh, actual_dh)
+                            if expected_crop_dh is not None
+                            else dist_full
+                        )
+                        best_dist = min(dist_full, dist_crop)
+                        if best_dist > 18:
+                            raise FlowPreSubmitError(
+                                "Attached Start frame thumbnail does not match scene image "
+                                f"(dHash mismatch: full={dist_full}, crop={dist_crop}); aborting before Generate."
+                            )
+                except FlowPreSubmitError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Start thumbnail dHash verification skipped: %s", exc)
 
     async def generate_scene_video(
         self,

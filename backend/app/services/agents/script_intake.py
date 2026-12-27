@@ -78,6 +78,105 @@ def validate_script_input(
     return errors
 
 
+_METADATA_LINE_RE = re.compile(
+    r"^\s*\*\*(channel|duration|language|format|end\s*screen\s*text|style|topic|title)\s*:?\*\*",
+    re.IGNORECASE,
+)
+
+
+def _extract_markdown_phases(text: str) -> dict[str, dict[str, str]]:
+    """
+    Parse structured markdown scripts like:
+      ## PHASE 1: DECLARE (Scene 1)
+      **Visual:** ...
+      **Narration:** "..."
+    Returns {phase_name: {"narration": ..., "visual_description": ...}} when found.
+    """
+    phase_re = re.compile(
+        r"^#{1,4}\s*PHASE\s*\d*\s*[:\-–—]?\s*(DECLARE|ASSESSMENT|ISOLATE|PROCESS|BUILD|REVEAL)\b.*$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    matches = list(phase_re.finditer(text or ""))
+    if not matches:
+        return {}
+
+    parsed: dict[str, dict[str, str]] = {}
+    for i, m in enumerate(matches):
+        pname = m.group(1).upper()
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        chunk = text[start:end]
+
+        visuals = [
+            v.strip().strip('"')
+            for v in re.findall(
+                r"\*\*Visual:\*\*\s*(.+?)(?=\n\s*\*\*|\n\s*#{1,4}\s|\Z)",
+                chunk,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            if v.strip()
+        ]
+        narrs = [
+            n.strip().strip('"').strip("“”")
+            for n in re.findall(
+                r"\*\*Narration:\*\*\s*(.+?)(?=\n\s*\*\*|\n\s*#{1,4}\s|\Z)",
+                chunk,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            if n.strip()
+        ]
+        narration = " ".join(narrs).strip()
+        visual_desc = " ".join(visuals).strip()
+        if narration or visual_desc:
+            parsed[pname] = {
+                "narration": narration,
+                "visual_description": visual_desc,
+            }
+    return parsed
+
+
+def _strip_script_metadata(text: str) -> str:
+    """Remove markdown titles (# ...) and Channel/Duration/Language/Format metadata lines."""
+    clean_lines: list[str] = []
+    skip_end_screen = False
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if re.match(r"^\*\*end\s*screen\s*text:?\*\*", stripped, re.IGNORECASE):
+            skip_end_screen = True
+            continue
+        if skip_end_screen:
+            if stripped.startswith("#"):
+                skip_end_screen = False
+            else:
+                continue
+        if re.match(r"^#{1,4}\s+", stripped):
+            continue
+        if _METADATA_LINE_RE.match(stripped):
+            continue
+        if re.match(r"^\*\*(visual|narration):\*\*", stripped, re.IGNORECASE):
+            stripped = re.sub(r"^\*\*(visual|narration):\*\*\s*", "", stripped, flags=re.IGNORECASE)
+        clean_lines.append(stripped)
+    return "\n".join(clean_lines)
+
+
+def _infer_dynamic_visual_style(text: str, content_type: str = "educational_explainer") -> str:
+    """Select a dynamic visual style tailored to the script's actual subject matter."""
+    low = (text or "").lower()
+    if any(k in low for k in ("turbine", "airplane", "jet engine", "aeroplane", "turbofan", "engine", "rotor", "compressor", "हवाई जहाज", "इंजन")):
+        return "Crisp 3D engineering cutaway explainer style, high-clarity mechanical realism with clean stylized airflow overlays, vertical 9:16"
+    if any(k in low for k in ("battery", "charger", "circuit", "microchip", "lithium", "phone", "electricity", "voltage", "बैटरी", "चार्जर")):
+        return "Vibrant 3D science cutaway visualization style, glowing stylized energy streams inside detailed tech hardware, vertical 9:16"
+    if any(k in low for k in ("planet", "space", "rocket", "black hole", "galaxy", "orbit", "star", "अंतरिक्ष", "ग्रह", "रॉकेट")):
+        return "Cinematic 3D cosmic science documentary style, high-contrast nebula and orbital lighting, vertical 9:16"
+    if any(k in low for k in ("heart", "brain", "blood", "body", "dna", "cell", "organ", "शरीर", "दिल", "दिमाग")):
+        return "Clean 3D medical/biological explainer animation style, translucent anatomical cross-sections, vertical 9:16"
+    if content_type in ("educational_explainer", "science_fact"):
+        return "Modern 3D educational explainer animation style, crisp topic-matched environments with clean visual clarity, vertical 9:16"
+    return "High-quality 3D animated family-friendly cartoon style, vertical 9:16"
+
+
 def build_handoff_from_approved_script(
     approved_script: str,
     *,
@@ -90,9 +189,23 @@ def build_handoff_from_approved_script(
     WITHOUT calling Agent 1 or rewriting the user's approved story.
     """
     blocks: dict[str, str] = {}
+    visual_blocks: dict[str, str] = {}
+    md_phases = _extract_markdown_phases(approved_script or "")
     for phase in _REQUIRED_PHASES:
-        m = re.search(rf"\[{phase}\]\s*([^\[]*)", approved_script or "")
-        blocks[phase] = m.group(1).strip() if m else ""
+        if phase in md_phases:
+            blocks[phase] = md_phases[phase]["narration"]
+            visual_blocks[phase] = md_phases[phase]["visual_description"]
+        else:
+            m = re.search(rf"\[{phase}\]\s*([^\[]*)", approved_script or "")
+            raw = m.group(1).strip() if m else ""
+            # Support optional inline "(Visual: ...)" extracted from markdown conversion
+            vis_m = re.search(r"\bVisual:\s*([^|\n]+)", raw, re.IGNORECASE)
+            if vis_m:
+                visual_blocks[phase] = vis_m.group(1).strip()
+                blocks[phase] = re.sub(r"\s*\|\s*Visual:.*$", "", raw, flags=re.IGNORECASE).strip()
+            else:
+                blocks[phase] = raw
+                visual_blocks[phase] = ""
 
     # Distribute target duration cleanly across the 6 phases
     total = max(30, min(60, int(target_duration_seconds or 60)))
@@ -103,14 +216,59 @@ def build_handoff_from_approved_script(
     phases = []
     for idx, phase in enumerate(_REQUIRED_PHASES):
         body = blocks[phase] or (title.strip() or f"{phase} scene")
+        vis = visual_blocks.get(phase) or body[:220]
         phases.append(
             {
                 "phase_name": phase,
                 "narration": body,
                 "dialogues": [],
                 "duration_seconds": durs[idx],
-                "visual_description": body[:200],
+                "visual_description": vis,
                 "story_purpose": f"Advance approved story in {phase} phase",
+            }
+        )
+
+    combined_text = f"{title} {approved_script}"
+    low_combined = combined_text.lower()
+    is_technical_explainer = any(
+        k in low_combined
+        for k in (
+            "engine", "turbine", "turbofan", "airplane", "aeroplane", "rocket",
+            "battery", "charger", "circuit", "microchip", "planet", "black hole",
+            "इंजन", "हवाई जहाज", "बैटरी", "चार्जर", "विज्ञान",
+        )
+    )
+    characters = []
+    if is_technical_explainer:
+        # Only attach a host mascot when explicitly named; otherwise keep the hero subject as the mechanism itself
+        if "mascot" in low_combined or "gyaankegolu" in low_combined:
+            characters.append(
+                {
+                    "character_id": "channel_mascot",
+                    "name": "Gyaankegolu cartoon mascot" if "gyaankegolu" in low_combined else "Science host mascot",
+                    "visual_appearance": "Friendly original stylized 3D cartoon science host mascot matching the topic (appears only in intro/outro reveal)",
+                    "personality": "Curious, enthusiastic, educational",
+                    "distinguishing_features": "Consistent host outfit and friendly expression",
+                }
+            )
+        else:
+            characters.append(
+                {
+                    "character_id": "primary_subject",
+                    "name": title.strip() or "Primary mechanism",
+                    "visual_appearance": "Detailed 3D technical/educational hero subject accurately representing the script topic (no unrelated human or forest characters)",
+                    "personality": "Clear, dynamic, visual focus",
+                    "distinguishing_features": "Clean cutaway visibility and consistent mechanical/scientific design across scenes",
+                }
+            )
+    else:
+        characters.append(
+            {
+                "character_id": "main_subject",
+                "name": "Main character",
+                "visual_appearance": "Expressive 3D animated character matching the approved story",
+                "personality": "Warm and engaging",
+                "distinguishing_features": "Consistent appearance across all scenes",
             }
         )
 
@@ -123,16 +281,9 @@ def build_handoff_from_approved_script(
         "target_duration_seconds": sum(durs),
         "language": language or "hindi",
         "aspect_ratio": "9:16",
+        "visual_style": _infer_dynamic_visual_style(combined_text),
         "phases": phases,
-        "characters": [
-            {
-                "character_id": "main_subject",
-                "name": "Main character",
-                "visual_appearance": "Expressive 3D animated character matching the approved story",
-                "personality": "Warm and engaging",
-                "distinguishing_features": "Consistent appearance across all scenes",
-            }
-        ],
+        "characters": characters,
         "objects": [],
     }
 
@@ -184,8 +335,27 @@ def _deterministic_revised_script(
     content_type: str,
     change_request_notes: str = "",
 ) -> str:
-    text = (original_input or "").strip()
-    sentences = [s.strip() for s in re.split(r"[।.!?\n]+", text) if s.strip()]
+    # 1) Prefer explicit markdown PHASE 1..6 blocks when supplied (preserves real Visual + Narration)
+    md_phases = _extract_markdown_phases(original_input or "")
+    if len(md_phases) >= 3:
+        lines: list[str] = []
+        for phase in _REQUIRED_PHASES:
+            entry = md_phases.get(phase, {})
+            narr = (entry.get("narration") or "").strip()
+            vis = (entry.get("visual_description") or "").strip()
+            if narr and vis:
+                lines.append(f"[{phase}] {narr} | Visual: {vis}")
+            elif narr:
+                lines.append(f"[{phase}] {narr}")
+            elif vis:
+                lines.append(f"[{phase}] {vis} | Visual: {vis}")
+            else:
+                lines.append(f"[{phase}] {title.strip() or phase}")
+        return "\n".join(lines)
+
+    # 2) Strip markdown titles & metadata lines before sentence splitting
+    cleaned = _strip_script_metadata(original_input or "")
+    sentences = [s.strip() for s in re.split(r"[।.!?\n]+", cleaned) if s.strip()]
     if not sentences:
         sentences = [title.strip() or "एक रोचक कहानी"]
 
@@ -198,6 +368,7 @@ def _deterministic_revised_script(
 
     note_suffix = f" ({change_request_notes.strip()[:80]})" if change_request_notes.strip() else ""
     hook_prefix = "क्या आपने कभी सोचा है — " if not s_hook.startswith("क्या") else ""
+    s_end_clean = s_end.rstrip("।.!? ")
     return "\n".join(
         [
             f"[DECLARE] {hook_prefix}{s_hook}।",
@@ -205,7 +376,7 @@ def _deterministic_revised_script(
             f"[ISOLATE] यहीं से सबसे अहम मोड़ आया: {s_iso}।",
             f"[PROCESS] इसके बाद कदम-दर-कदम कहानी आगे बढ़ी: {s_proc}।{note_suffix}",
             f"[BUILD] अब नतीजा सबके सामने था: {s_build}।",
-            f"[REVEAL] {s_end}। अगर यह कहानी पसंद आई तो लाइक और सब्सक्राइब करें!",
+            f"[REVEAL] {s_end_clean}।",
         ]
     )
 
@@ -263,6 +434,7 @@ class Agent1ScriptIntakeService:
             "- analysis: {central_idea, intended_message, characters, locations, objects, events, missing_context, contradictions, weak_sections, hook_assessment, emotional_engagement, pacing_assessment, ending_payoff, factual_claims_to_verify}\n"
             "- improvement_report: {strengths, weaknesses, changes_made, why_changed, assumptions, unverified_claims}\n"
             "- revised_script: string containing EXACT 6 ordered phase markers [DECLARE], [ASSESSMENT], [ISOLATE], [PROCESS], [BUILD], [REVEAL] in natural spoken Hindi Devanagari (55-60s max).\n"
+            "Keep [REVEAL] strictly as the story's own payoff/conclusion. Do NOT put like/comment/share/follow/subscribe CTA lines inside [REVEAL] — any short CTA is appended separately AFTER the story finishes.\n"
             "Do NOT invent unrelated mascot characters (like TunTun/Kallu/crows) unless present in the original input."
         )
 

@@ -419,7 +419,7 @@ def _validate_structured_storyboard(scenes_raw: list[dict], handoff: StoryHandof
                 object_position=str(item.get("object_position", "")).strip(),
                 foreground_background=str(item.get("foreground_background", "")).strip(),
                 camera_angle=str(item.get("camera_angle", "Medium shot, 9:16 vertical")).strip(),
-                lighting_environment=str(item.get("lighting_environment", "Natural forest daylight")).strip(),
+                lighting_environment=str(item.get("lighting_environment", "Topic-matched natural cinematic lighting")).strip(),
                 visual_style=str(item.get("visual_style", "3D cartoon animation, vertical 9:16")).strip(),
                 start_pose=str(item.get("start_pose", "")).strip(),
                 end_pose=str(item.get("end_pose", "")).strip(),
@@ -638,6 +638,7 @@ class ImagePromptAgent:
         handoff_model = (
             handoff if isinstance(handoff, StoryHandoffPayload) else StoryHandoffPayload.model_validate(handoff)
         )
+        effective_style = (handoff_model.visual_style or "").strip() or visual_style
         char_map = {c.character_id: c for c in handoff_model.characters}
         obj_map = {o.object_id: o for o in handoff_model.objects}
 
@@ -665,7 +666,7 @@ class ImagePromptAgent:
         ]
         prompt = (
             f"Enrich single-frame pure visual storytelling composition and scene-specific negative terms for {len(scenes)} scenes.\n"
-            f"Style: {visual_style}, vertical {handoff_model.aspect_ratio}.\n"
+            f"Style: {effective_style}, vertical {handoff_model.aspect_ratio}.\n"
             "STRICT RULES:\n"
             "1. Do NOT include any video titles, subtitles, or meta-labels (e.g. 'Visual Guide', 'विज़ुअल गाइड', '(part 1/2)', '(part 2/2)').\n"
             "2. Describe only the pure visual scene: characters, physical actions, expressions, lighting, props, environment, and camera framing.\n"
@@ -684,7 +685,7 @@ class ImagePromptAgent:
                 if isinstance(item, dict) and item.get("order_index") is not None:
                     enrichment_by_order[int(item["order_index"])] = item
 
-        ref_sheet_prompt = self.build_character_reference_sheet_prompt(handoff_model, visual_style)
+        ref_sheet_prompt = self.build_character_reference_sheet_prompt(handoff_model, effective_style)
 
         enriched_scenes: list[dict] = []
         for idx, sc in enumerate(scenes, start=1):
@@ -735,7 +736,7 @@ class ImagePromptAgent:
             frame_comp = _sanitize_image_prompt_text(str(extra.get("frame_composition") or ""), story_title)
 
             prompt_parts = [
-                f"{visual_style}, vertical {handoff_model.aspect_ratio}",
+                f"{effective_style}, vertical {handoff_model.aspect_ratio}",
                 f"Shot: {_sanitize_image_prompt_text(str(updated.get('camera_angle', 'Medium Shot, 9:16 vertical')), story_title)}",
                 f"Lighting: {_sanitize_image_prompt_text(str(updated.get('lighting_environment', 'Warm natural daylight')), story_title)}",
             ]

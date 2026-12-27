@@ -554,23 +554,91 @@ def _split_hindi_sentences(text: str) -> list[str]:
     return parts or [text.strip()]
 
 
+def _select_topic_camera_shots(context_text: str) -> list[tuple[str, str]]:
+    """Return dynamic (camera_angle, lighting_environment) pairs matched to the script topic."""
+    low = (context_text or "").lower()
+    if any(k in low for k in ("turbine", "airplane", "aeroplane", "jet engine", "turbofan", "compressor", "exhaust", "thrust", "bypass", "हवाई जहाज", "इंजन", "टर्बाइन")):
+        return [
+            ("Dynamic aerial wide tracking shot, zooming toward aircraft engine, 9:16 vertical", "Bright high-altitude daylight sky with crisp sunlight reflecting off metallic wings"),
+            ("Close-up establishing shot with transparent cutaway transition, 9:16 vertical", "Clean bright studio-lit aviation daylight highlighting brushed aluminum casing"),
+            ("Front-angle high-speed intake shot looking into giant spinning fan blades, 9:16 vertical", "Cool cyan airflow illumination contrasting against crisp white sky daylight"),
+            ("Internal macro cutaway tracking along multi-stage compressor blades, 9:16 vertical", "Precision cool blue-steel metallic rim lighting inside engine core"),
+            ("Dramatic interior chamber close-up showing controlled fuel ignition glow, 9:16 vertical", "Intense warm amber-orange combustion glow against dark titanium walls"),
+            ("Side cutaway motion shot along turbine blades and central spinning shaft, 9:16 vertical", "Glowing fiery orange exhaust light fading into cool silver shaft reflections"),
+            ("Rear low-angle power shot of high-velocity jet exhaust plume, 9:16 vertical", "High-contrast warm thruster glow against crisp blue-white sky"),
+            ("Full side-profile technical cutaway showing dual bypass and core airflow paths, 9:16 vertical", "Dual-tone cool cyan bypass light and warm orange core light on clean dark backdrop"),
+            ("Split conceptual comparison framing (balloon reaction to jet thrust), 9:16 vertical", "Clean bright educational studio lighting with vivid airflow color contrast"),
+            ("Hero wide aerial beauty shot above golden clouds, 9:16 vertical", "Golden-hour sunlit cloudscape with crisp uplifting horizon glow"),
+        ]
+    if any(k in low for k in ("battery", "charger", "circuit", "microchip", "lithium", "phone", "electricity", "voltage", "बैटरी", "चार्जर")):
+        return [
+            ("Medium close-up eye-level tech shot, 9:16 vertical", "Clean modern room daylight with soft glowing screen reflection"),
+            ("Extreme macro close-up of charging port and cable core, 9:16 vertical", "Crisp cool LED rim light highlighting copper and glass textures"),
+            ("High-angle cutaway view across braided cable and desk surface, 9:16 vertical", "Soft shaded indoor light with bright golden energy pulses"),
+            ("Dynamic internal circuit macro tracking shot, 9:16 vertical", "Electric cyan and amber trace lighting on matte dark silicon"),
+            ("Cross-section cutaway inside lithium-ion battery chamber, 9:16 vertical", "Vibrant glowing blue ion illumination inside metallic honeycomb cells"),
+            ("Tight macro push-in on anode carbon lattice layers, 9:16 vertical", "High-contrast luminous cyan glow against deep graphite"),
+            ("Wide interior engineering shot of battery management controller, 9:16 vertical", "Balanced cool green safety-light glow across clean circuit pathways"),
+            ("Two-layer cutaway medium framing showing regulated flow, 9:16 vertical", "Warm amber regulation light transitioning to calm emerald glow"),
+            ("Full battery cross-section hero shot at 100% charge, 9:16 vertical", "Rich luminous emerald-and-blue full-charge radiance"),
+            ("Hero front-facing medium close-up with smartphone, 9:16 vertical", "Clean bright optimistic daylight with subtle rim glow"),
+        ]
+    if any(k in low for k in ("space", "planet", "rocket", "black hole", "galaxy", "orbit", "solar", "अंतरिक्ष", "ग्रह", "रॉकेट")):
+        return [
+            ("Grand cinematic wide cosmic establishing shot, 9:16 vertical", "Deep starfield contrast with radiant solar rim lighting"),
+            ("Slow orbital push-in toward primary celestial body, 9:16 vertical", "Crisp high-contrast space sunlight and cool shadow terminator"),
+            ("Extreme close-up surface or event-horizon macro shot, 9:16 vertical", "Dramatic glowing accretion or atmospheric edge light"),
+            ("Dynamic low-angle tracking shot past floating orbital debris, 9:16 vertical", "Sharp backlit nebula shafts against velvet-black space"),
+            ("Side-profile cutaway diagram framing in zero gravity, 9:16 vertical", "Clean cyan-white scientific illumination"),
+            ("Tight push-in on gravitational or propulsion core, 9:16 vertical", "Intense violet-blue energy glow"),
+            ("Wide scale-comparison shot across orbital distance, 9:16 vertical", "Clean luminous starlight gradient"),
+            ("Sweeping arc shot tracing physical trajectory path, 9:16 vertical", "Glowing golden path lines against deep indigo cosmos"),
+            ("Hero pullback revealing full cosmic system, 9:16 vertical", "Balanced radiant starlight and subtle nebula hues"),
+            ("Final awe-inspiring front-facing hero horizon shot, 9:16 vertical", "Warm sunrise over planetary limb"),
+        ]
+    if _is_tuntun_story_topic(context_text):
+        return [
+            ("Medium close-up, eye-level, 9:16 vertical", "Dappled golden forest sunlight through leaves"),
+            ("Extreme macro close-up, 9:16 vertical", "Warm morning glow highlighting object texture"),
+            ("High-angle sneaky POV shot, 9:16 vertical", "Shaded tree branch contrast with bright clearing"),
+            ("Low-angle wide shot, 9:16 vertical", "Sunbeams filtering onto forest floor clues"),
+            ("Dynamic tracking side-angle shot, 9:16 vertical", "Bright shafts of light across winding trail"),
+            ("Tight close-up push-in, 9:16 vertical", "Direct bright morning sunlight melting golden sheen"),
+            ("Wide reaction shot, 9:16 vertical", "Warm sunlit forest clearing"),
+            ("Two-shot medium framing, 9:16 vertical", "Cheerful golden-hour canopy light"),
+            ("Over-the-shoulder medium shot, 9:16 vertical", "Soft dappled afternoon sunlight"),
+            ("Hero front-facing medium close-up, 9:16 vertical", "Warm celebratory sunlight"),
+        ]
+    # Neutral topic-adaptive cinematic palette (no hardcoded forest/tree defaults)
+    return [
+        ("Establishing medium-wide shot, eye-level, 9:16 vertical", "Crisp topic-matched natural cinematic daylight"),
+        ("Extreme macro detail close-up, 9:16 vertical", "Focused directional rim light highlighting key subject texture"),
+        ("High-angle perspective overview shot, 9:16 vertical", "Clean balanced contrast framing the primary subject"),
+        ("Low-angle heroic wide shot, 9:16 vertical", "Dynamic volumetric light rays matching the scene location"),
+        ("Smooth side-tracking motion shot, 9:16 vertical", "Clear bright key light following primary action"),
+        ("Tight close-up push-in on key detail, 9:16 vertical", "High-clarity accent lighting isolating the active mechanism"),
+        ("Wide reaction/consequence shot, 9:16 vertical", "Rich atmospheric lighting matching the scene mood"),
+        ("Balanced two-element cutaway medium framing, 9:16 vertical", "Dual-tone complementary lighting separating key elements"),
+        ("Over-the-shoulder reveal shot, 9:16 vertical", "Soft dramatic backlight revealing full picture"),
+        ("Hero front-facing closing shot, 9:16 vertical", "Warm uplifting daylight across clean topic-matched backdrop"),
+    ]
+
+
 def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dict]:
-    """Deterministic storyboard fallback producing 8x7s=56s or 10x6s=60s with full Hindi dialogue & anti-repetition."""
+    """Deterministic storyboard fallback producing 8x7s=56s or 10x6s=60s with topic-matched camera/lighting & anti-repetition."""
     chars = {c["character_id"]: c for c in handoff.get("characters", [])}
     objs = {o["object_id"]: o for o in handoff.get("objects", [])}
 
-    camera_shots = [
-        ("Medium close-up, eye-level, 9:16 vertical", "Dappled golden forest sunlight through leaves"),
-        ("Extreme macro close-up, 9:16 vertical", "Warm morning glow highlighting object texture"),
-        ("High-angle sneaky POV shot, 9:16 vertical", "Shaded tree branch contrast with bright clearing"),
-        ("Low-angle wide shot, 9:16 vertical", "Sunbeams filtering onto forest floor clues"),
-        ("Dynamic tracking side-angle shot, 9:16 vertical", "Bright shafts of light across winding trail"),
-        ("Tight close-up push-in, 9:16 vertical", "Direct bright morning sunlight melting golden sheen"),
-        ("Wide reaction shot, 9:16 vertical", "Warm sunlit forest clearing"),
-        ("Two-shot medium framing, 9:16 vertical", "Cheerful golden-hour canopy light"),
-        ("Over-the-shoulder medium shot, 9:16 vertical", "Soft dappled afternoon sunlight"),
-        ("Hero front-facing medium close-up, 9:16 vertical", "Warm celebratory sunlight"),
-    ]
+    context_blob = " ".join(
+        [
+            str(handoff.get("story_title") or ""),
+            str(handoff.get("hook_line") or ""),
+            " ".join(str(p.get("visual_description") or "") + " " + str(p.get("narration") or "") for p in handoff.get("phases", [])),
+        ]
+    )
+    camera_shots = _select_topic_camera_shots(context_blob)
+    is_tuntun = _is_tuntun_story_topic(context_blob)
+    effective_style = str(handoff.get("visual_style") or visual_style).strip()
 
     all_char_ids = list(chars.keys())
     protagonist_ids = [
@@ -664,9 +732,9 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
         }
         sfx_map = {
             "hook": "sparkle_chime",
-            "setup": "soft_forest_ambience",
+            "setup": "soft_forest_ambience" if is_tuntun else "soft_ambient_bed",
             "escalation": "whoosh_tension",
-            "payoff": "comical_boing",
+            "payoff": "comical_boing" if is_tuntun else "energetic_whoosh",
             "seekh": "warm_ending_chime",
         }
 
@@ -703,10 +771,10 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
                 ),
                 "camera_angle": cam,
                 "lighting_environment": light,
-                "visual_style": visual_style,
+                "visual_style": effective_style,
                 "start_pose": start_pose,
                 "end_pose": end_pose,
-                "image_prompt": f"{visual_style}, {cam}, {light}, {action_detail}. Visible: {visible_char_desc}. No text.",
+                "image_prompt": f"{effective_style}, {cam}, {light}, {action_detail}. Visible: {visible_char_desc}. No text.",
                 "negative_prompt": "no text, no watermark, no logo, no extra main character",
                 "video_prompt": f"{cam}, smooth expressive cartoon character animation, {sc_dur} seconds",
                 "duration_seconds": sc_dur,

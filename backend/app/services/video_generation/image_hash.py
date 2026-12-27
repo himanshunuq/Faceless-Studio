@@ -13,11 +13,20 @@ def compute_sha256(file_path: Path) -> str:
     return hashlib.sha256(file_path.read_bytes()).hexdigest()
 
 
-def compute_dhash_from_file(file_path: Path) -> int | None:
-    """Compute 64-bit difference hash (dHash) via FFmpeg grayscale 9x8 downscale."""
+def compute_dhash_from_file(file_path: Path, *, center_crop_square: bool = False) -> int | None:
+    """Compute 64-bit difference hash (dHash) via FFmpeg grayscale 9x8 downscale.
+
+    When `center_crop_square=True`, crops to a centered square first so 9:16 source
+    images match square CSS thumbnails (`object-fit: cover`) reliably.
+    """
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin or not file_path.is_file():
         return None
+    vf = (
+        "crop=min(iw\\,ih):min(iw\\,ih),scale=9:8,format=gray"
+        if center_crop_square
+        else "scale=9:8,format=gray"
+    )
     proc = subprocess.run(
         [
             ffmpeg_bin,
@@ -26,7 +35,7 @@ def compute_dhash_from_file(file_path: Path) -> int | None:
             "-i",
             str(file_path),
             "-vf",
-            "scale=9:8,format=gray",
+            vf,
             "-f",
             "rawvideo",
             "-",

@@ -323,11 +323,15 @@ def supervise_video_prompt(
     had_start_frame_anchor = "animate the supplied" in low or "same frame" in low
     revised = _NEW_SCENE_PHRASES_RE.sub("continuing smoothly within the same frame", revised)
     if not had_start_frame_anchor:
+        issues.append(
+            "Missing start-frame animation anchor (recommended: 'Animate the supplied start frame...')."
+        )
         revised = (
             f"Animate the supplied start frame naturally over {int(round(duration_seconds))} seconds, "
             f"preserving character identity, clothing, objects, and setting. {revised}"
         )
     if "no text" not in revised.lower() and "no subtitle" not in revised.lower():
+        issues.append("Missing negative text constraint ('No text, no subtitles, no logos, no watermarks.').")
         revised = f"{revised.rstrip('. ')}. No text, no subtitles, no logos, no watermarks."
 
     revision_needed = bool(issues) or revised != original

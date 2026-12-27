@@ -635,6 +635,7 @@ class StoryHandoffPayload(BaseModel):
     target_duration_seconds: int = Field(..., ge=15, le=90)
     language: str = "hindi"
     aspect_ratio: str = "9:16"
+    visual_style: str = ""
     phases: list[StructuredPhase] = Field(..., min_length=6, max_length=6)
     characters: list[StoryCharacter] = Field(..., min_length=1)
     objects: list[StoryObject] = Field(default_factory=list)
