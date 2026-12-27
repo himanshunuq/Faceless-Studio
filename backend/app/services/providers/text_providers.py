@@ -736,12 +736,28 @@ def fallback_structured_storyboard(handoff: dict, visual_style: str) -> list[dic
             speaker = "narrator"
 
         # Final guard: never repeat the exact same narration/dialogue line twice across scenes
+        _UNIQUE_TRANSITIONS = (
+            "आइए इसे थोड़ा और करीब से समझते हैं।",
+            "यहीं पर कहानी का सबसे दिलचस्प हिस्सा शुरू होता है।",
+            "ज़रा ध्यान से देखिए, असली कारण यहीं छिपा है।",
+            "आगे जो होता है, वह सचमुच हैरान कर देने वाला है।",
+            "अब तस्वीर धीरे-धीरे और साफ़ होने लगती है।",
+            "और यहीं से पूरी समझ एक नया मोड़ लेती है।",
+            "यही वह पल है जो सब कुछ बदल देता है।",
+            "यही थी इस कहानी की असली सीख — अब इसे अपने दोस्तों के साथ ज़रूर सोचें।",
+        )
         norm_line = re.sub(r"\s+", " ", dialogue_hindi.rstrip("।.!? ")).lower()
         if norm_line and norm_line in seen_lines:
             if idx == total_scenes:
-                dialogue_hindi = "यही थी इस कहानी की असली सीख — अब इसे अपने दोस्तों के साथ ज़रूर सोचें।"
+                dialogue_hindi = _UNIQUE_TRANSITIONS[-1]
             else:
-                dialogue_hindi = f"आगे देखिए, अब कहानी में अगला बड़ा मोड़ आता है।"
+                for cand in _UNIQUE_TRANSITIONS:
+                    cand_norm = re.sub(r"\s+", " ", cand.rstrip("।.!? ")).lower()
+                    if cand_norm not in seen_lines:
+                        dialogue_hindi = cand
+                        break
+                else:
+                    dialogue_hindi = f"दृश्य {idx}: अब कहानी में अगला कदम सामने आता है।"
             norm_line = re.sub(r"\s+", " ", dialogue_hindi.rstrip("।.!? ")).lower()
         if norm_line:
             seen_lines.add(norm_line)

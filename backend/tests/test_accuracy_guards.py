@@ -153,3 +153,22 @@ def test_reveal_keeps_real_conclusion_sentence_and_drops_trailing_cta() -> None:
     reveal_line = [ln for ln in revised.splitlines() if ln.startswith("[REVEAL]")][0]
     assert "water bear survives decades" in reveal_line
     assert "gyaan ke golu" not in reveal_line.lower()
+
+
+def test_single_sentence_phases_never_collide_on_fallback_lines() -> None:
+    short_script = """[DECLARE] क्या आप अंतरिक्ष में बिना स्पेससूट के ज़िंदा रह सकते हैं?
+[ASSESSMENT] यह टार्डिग्रेड एक सूक्ष्म जीव है।
+[ISOLATE] यह रेत के कण से भी छोटा है।
+[PROCESS] यह भीषण ठंड और गर्मी झेल सकता है।
+[BUILD] सूखने पर यह ट्यून अवस्था में चला जाता है।
+[REVEAL] एक बूँद पानी से यह सालों बाद फिर जाग उठता है।"""
+    handoff = build_handoff_from_approved_script(
+        title="Tardigrade",
+        approved_script=short_script,
+        language="hindi",
+    )
+    handoff["target_duration_seconds"] = 60
+    scenes = fallback_structured_storyboard(handoff, "3D cartoon")
+    assert len(scenes) == 10
+    lines = [s["dialogue_hindi"].strip() for s in scenes]
+    assert len(lines) == len(set(lines)), f"Duplicate fallback lines found: {lines}"

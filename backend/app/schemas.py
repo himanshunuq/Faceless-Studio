@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class ProjectStatus(str, Enum):
     NOT_STARTED = "not_started"
     IN_PROGRESS = "in_progress"
+    SCRIPT_APPROVED = "script_approved"
     WAITING_FOR_EXTERNAL_ASSET = "waiting_for_external_asset"
     READY_FOR_REVIEW = "ready_for_review"
     APPROVED = "approved"
