@@ -72,7 +72,7 @@ export function Layout({
           </div>
           <div>
             <div className="text-sm font-semibold tracking-tight text-[#2C351B]">
-              TunTunToli Studio
+              Gyaankegolu Studio
             </div>
             <div className="text-[11px] text-[#66734B]">Simple 7-Agent Workflow</div>
           </div>

@@ -85,7 +85,7 @@ class CtaConfig:
     duration_seconds: float = 4.0
     voice_profile: str = "voice_narrator_hi_primary"
     visual_style: str = "Main character faces camera, smiles and waves naturally with readable Like/Subscribe/Comment graphics"
-    channel_branding: str = "TunTunToli"
+    channel_branding: str = "Gyaankegolu"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

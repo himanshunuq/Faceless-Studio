@@ -9,6 +9,14 @@ const STATUS_META: Record<ProjectStatus, { label: string; classes: string }> = {
     label: "In Progress",
     classes: "bg-[#FEF9C3] text-[#715800] border-[#FDE047]",
   },
+  awaiting_approval: {
+    label: "Awaiting Approval",
+    classes: "bg-amber-100 text-amber-900 border-amber-300",
+  },
+  script_approved: {
+    label: "Script Approved",
+    classes: "bg-[#DCE9C4] text-[#3B4E1C] border-[#B8CC8E]",
+  },
   waiting_for_external_asset: {
     label: "Waiting Asset",
     classes: "bg-[#FEF3C7] text-[#854D0E] border-[#FCD34D]",

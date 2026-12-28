@@ -34,7 +34,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="Phase 1 Foundation for AI-Powered Faceless Video Creation Studio",
+    description="Gyaankegolu Studio — AI-Powered 7-Agent Video Creation Studio",
     lifespan=lifespan,
 )
 

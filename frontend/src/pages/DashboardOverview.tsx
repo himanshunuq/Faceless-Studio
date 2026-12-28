@@ -50,7 +50,7 @@ export function DashboardOverview({
   const [audioJob, setAudioJob] = useState<BulkAudioJob | null>(null);
   const [exportJobs, setExportJobs] = useState<ExportJob[]>([]);
   const [showAutoPanel, setShowAutoPanel] = useState(false);
-  const [autoTopic, setAutoTopic] = useState("TunTunToli Kids Moral Stories");
+  const [autoTopic, setAutoTopic] = useState("Gyaankegolu Stories");
   const [autoFlowUrl, setAutoFlowUrl] = useState(
     "https://flow.google.com/project/c339f1b4-c921-4edc-a7b3-1767c60c288f"
   );
@@ -446,7 +446,7 @@ export function DashboardOverview({
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
         <div>
           <h1 className="text-xl font-bold text-[#2C351B]">
-            TunTunToli Studio Dashboard
+            Gyaankegolu Studio Dashboard
           </h1>
           <p className="mt-0.5 text-sm text-[#66734B]">
             {activeProject

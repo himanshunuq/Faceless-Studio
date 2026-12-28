@@ -109,7 +109,7 @@ class BulkAudioGenerationManager:
         if not scene_inputs:
             raise HTTPException(status_code=400, detail="No scenes found for audio generation.")
 
-        story_title = story_title or "TunTunToli Story"
+        story_title = story_title or "Gyaankegolu Story"
         story_slug = _slugify(story_title)
         job_id = f"aud_{uuid.uuid4().hex[:12]}"
         provider = (tts_service.provider if tts_service else settings.tts_provider or "piper").lower()

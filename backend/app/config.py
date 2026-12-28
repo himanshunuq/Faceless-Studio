@@ -24,7 +24,7 @@ def _is_placeholder_key(value: str) -> bool:
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
-    app_name: str = "AI Faceless Video Creation Studio"
+    app_name: str = "Gyaankegolu Studio"
     app_env: str = "development"
     backend_host: str = "127.0.0.1"
     backend_port: int = 8000

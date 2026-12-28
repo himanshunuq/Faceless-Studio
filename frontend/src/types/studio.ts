@@ -1,6 +1,8 @@
 export type ProjectStatus =
   | "not_started"
   | "in_progress"
+  | "awaiting_approval"
+  | "script_approved"
   | "waiting_for_external_asset"
   | "ready_for_review"
   | "approved"
