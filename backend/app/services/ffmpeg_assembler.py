@@ -142,6 +142,18 @@ def _has_drawtext_filter() -> bool:
     return "drawtext" in (proc.stdout or "")
 
 
+def _has_subtitles_filter() -> bool:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return False
+    proc = subprocess.run([ffmpeg_bin, "-filters"], capture_output=True, text=True, check=False)
+    return any(
+        line.split()[1] == "subtitles"
+        for line in (proc.stdout or "").splitlines()
+        if len(line.split()) >= 2
+    )
+
+
 def assemble_project_video(
     project_id: int,
     scenes: list[Scene],
@@ -239,7 +251,7 @@ def assemble_project_video(
     filter_parts.append(concat_chain)
 
     cur_v = "[vbase]"
-    if include_subtitles and srt_disk.stat().st_size > 0:
+    if include_subtitles and srt_disk.stat().st_size > 0 and _has_subtitles_filter():
         escaped_srt = str(srt_disk).replace(":", "\\:")
         filter_parts.append(
             f"{cur_v}subtitles='{escaped_srt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Alignment=2'[vsub]"

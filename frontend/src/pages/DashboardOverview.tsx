@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Download, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, Copy, Download, Eye, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { Agent1IntakeSection } from "../components/Agent1IntakeSection";
 import { VisualSupervisorPanel } from "../components/VisualSupervisorPanel";
@@ -58,6 +58,12 @@ export function DashboardOverview({
     "https://claude.ai/chat/48931e01-6102-3a4c-8889-890211f0190c"
   );
   const [claudeBusy, setClaudeBusy] = useState(false);
+  const [claudePromptPreview, setClaudePromptPreview] = useState<{
+    prompt: string;
+    clip_files: string[];
+  } | null>(null);
+  const [showClaudePrompt, setShowClaudePrompt] = useState(false);
+  const [claudePromptCopied, setClaudePromptCopied] = useState(false);
   const [autoRunImages, setAutoRunImages] = useState(true);
   const [autoStarting, setAutoStarting] = useState(false);
   const [findingTopics, setFindingTopics] = useState(false);
@@ -1050,7 +1056,86 @@ export function DashboardOverview({
                     <Download className="h-3 w-3" />
                     Download Latest Output
                   </button>
+                  <button
+                    onClick={async () => {
+                      try {
+                        const data = await api.previewClaudePrompt(activeProject.id);
+                        setClaudePromptPreview({
+                          prompt: data.prompt,
+                          clip_files: data.clip_files,
+                        });
+                        setShowClaudePrompt(true);
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                          await navigator.clipboard.writeText(data.prompt);
+                        } else {
+                          const ta = document.createElement("textarea");
+                          ta.value = data.prompt;
+                          document.body.appendChild(ta);
+                          ta.select();
+                          document.execCommand("copy");
+                          document.body.removeChild(ta);
+                        }
+                        setClaudePromptCopied(true);
+                        setAutoMessage(
+                          `Copied Agent 7 Claude prompt (${data.clip_files.length} files listed)! Paste it in your Chrome Claude chat.`
+                        );
+                        window.setTimeout(() => setClaudePromptCopied(false), 2500);
+                      } catch (err) {
+                        setAutoMessage(
+                          err instanceof Error ? err.message : "Failed to load Claude prompt"
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3B4E1C] transition hover:bg-[#EEF3E3]"
+                  >
+                    {claudePromptCopied ? (
+                      <CheckCircle2 className="h-3 w-3 text-[#6B8E23]" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    {claudePromptCopied ? "Copied!" : "Copy Claude Prompt"}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!showClaudePrompt && !claudePromptPreview) {
+                        try {
+                          const data = await api.previewClaudePrompt(activeProject.id);
+                          setClaudePromptPreview({
+                            prompt: data.prompt,
+                            clip_files: data.clip_files,
+                          });
+                        } catch (err) {
+                          setAutoMessage(
+                            err instanceof Error ? err.message : "Failed to load Claude prompt"
+                          );
+                          return;
+                        }
+                      }
+                      setShowClaudePrompt((prev) => !prev);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3B4E1C] transition hover:bg-[#EEF3E3]"
+                  >
+                    <Eye className="h-3 w-3" />
+                    {showClaudePrompt ? "Hide Prompt" : "View Prompt"}
+                  </button>
                 </div>
+                {showClaudePrompt && claudePromptPreview && (
+                  <div className="mt-2 space-y-1.5 rounded-lg border border-[#DCE5C8] bg-white p-2">
+                    <div className="text-[10px] font-semibold text-[#586342]">
+                      Files to upload ({claudePromptPreview.clip_files.length}):{" "}
+                      <span className="font-normal text-[#66734B]">
+                        {claudePromptPreview.clip_files.join(", ") || "None found"}
+                      </span>
+                    </div>
+                    <textarea
+                      readOnly
+                      value={claudePromptPreview.prompt}
+                      rows={8}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="w-full resize-y rounded-md border border-[#E3EAD3] bg-[#FAFBF7] p-2 font-mono text-[10px] leading-relaxed text-[#2C351B] outline-none"
+                    />
+                  </div>
+                )}
               </div>
             )}
 

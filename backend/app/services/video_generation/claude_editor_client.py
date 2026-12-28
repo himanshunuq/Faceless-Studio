@@ -249,17 +249,44 @@ class ClaudeEditorClient:
             }"""
         )
 
-    async def _verify_logged_in(self, page) -> None:
+    async def _is_logged_in(self, page) -> bool:
         url = (page.url or "").lower()
         if "login" in url or "auth" in url:
-            raise RuntimeError(
-                "Claude.ai redirected to sign-in. Please ensure you are logged into Claude.ai in your CDP Chrome window."
-            )
+            return False
         chat_input = page.locator("div[data-testid='chat-input'], [contenteditable='true'][role='textbox']").first
-        if await chat_input.count() == 0:
-            raise RuntimeError(
-                "Claude.ai prompt input not found. Confirm the chat URL is open and signed in."
-            )
+        return (await chat_input.count()) > 0
+
+    async def _verify_logged_in(self, page, target_url: str = "", wait_seconds: int = 180) -> None:
+        if await self._is_logged_in(page):
+            return
+
+        logger.warning(
+            "Claude.ai is not logged in. Keeping Chrome open for up to %ds so you can sign in manually.",
+            wait_seconds,
+        )
+        try:
+            await page.bring_to_front()
+        except Exception:
+            pass
+
+        deadline = asyncio.get_event_loop().time() + wait_seconds
+        while asyncio.get_event_loop().time() < deadline:
+            await asyncio.sleep(2.0)
+            if page.is_closed():
+                raise RuntimeError("Claude.ai login window was closed before sign-in completed.")
+            if await self._is_logged_in(page):
+                # Ensure we are on the requested chat URL after login completes
+                cur_base = (page.url or "").split("?")[0]
+                want_base = (target_url or "").split("?")[0]
+                if want_base and want_base not in cur_base:
+                    await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+                    await asyncio.sleep(2.0)
+                return
+
+        raise RuntimeError(
+            "Claude.ai is still not logged in after waiting for manual sign-in. "
+            "Sign in to Claude.ai in the automation Chrome window (~/chrome-flow-profile) and retry."
+        )
 
     async def _download_output_mp4(
         self,
@@ -371,23 +398,32 @@ class ClaudeEditorClient:
             )
 
         mgr = BrowserManager()
-        session = await mgr.connect(fallback_to_profile=False)
+        session = await mgr.connect(fallback_to_profile=True)
         owns_page = False
+        page = None
         try:
             page = next(
                 (p for p in session.context.pages if target_url.split("?")[0] in (p.url or "")),
                 None,
             )
             if page is None:
-                page = await session.context.new_page()
+                if session.page and not session.page.is_closed():
+                    page = session.page
+                else:
+                    page = await session.context.new_page()
                 owns_page = True
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                 await asyncio.sleep(2.5)
             else:
+                if session.page and session.page != page and not session.page.is_closed():
+                    try:
+                        await session.page.close()
+                    except Exception:
+                        pass
                 await page.bring_to_front()
                 await asyncio.sleep(0.5)
 
-            await self._verify_logged_in(page)
+            await self._verify_logged_in(page, target_url=target_url)
 
             if download_existing_only:
                 out_path, artifact_name = await self._download_output_mp4(
@@ -522,9 +558,14 @@ class ClaudeEditorClient:
                 has_audio_stream=probe["has_audio_stream"],
             )
         finally:
-            if owns_page:
+            if owns_page and page is not None and not page.is_closed():
                 try:
                     await page.close()
+                except Exception:
+                    pass
+            if session.owns_browser and session.context:
+                try:
+                    await session.context.close()
                 except Exception:
                     pass
             try:
