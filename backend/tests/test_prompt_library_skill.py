@@ -48,13 +48,30 @@ def test_recommend_prompts_limits_and_includes_preview_images() -> None:
 def test_extract_style_cues_strips_urls_and_bounds_length() -> None:
     raw = (
         "Cinematic volumetric lighting, warm rim glow, macro lens, "
-        "shallow depth of field, https://example.com/ignored [note], ultra detailed 3D render"
+        "shallow depth of field, https://example.com/ignored [note], "
+        '{argument name="art style" default="flat vector"}, person in the provided image, '
+        "ultra detailed 3D render"
     )
-    cues = extract_style_cues(raw, max_chars=120)
+    cues = extract_style_cues(raw, max_chars=120, prefer_3d=True)
     assert "http" not in cues
     assert "[note]" not in cues
+    assert "{" not in cues and "}" not in cues
+    assert "argument" not in cues.lower()
+    assert "provided image" not in cues.lower()
+    assert "flat vector" not in cues.lower()
     assert len(cues) <= 120
     assert "lighting" in cues.lower()
+
+
+def test_build_agent4_style_hint_skips_placeholder_templates() -> None:
+    hint = build_agent4_style_hint(
+        "बिल्ली और चूहे का जन्मदिन Modern 3D educational explainer animation style"
+    )
+    cues = hint["style_cues"]
+    assert "{" not in cues and "}" not in cues
+    assert "argument" not in cues.lower()
+    assert "provided image" not in cues.lower()
+    assert "flat color" not in cues.lower()
 
 
 def test_build_agent4_style_hint_returns_attribution() -> None:

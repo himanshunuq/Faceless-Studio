@@ -252,31 +252,117 @@ def recommend_prompts(
     return scored[:safe_limit]
 
 
-def extract_style_cues(template: PromptTemplate | str, max_chars: int = 240) -> str:
+_TEMPLATE_NOISE_PATTERNS = (
+    "{argument",
+    "provided image",
+    "uploaded image",
+    "reference image",
+    "your photo",
+    "this photo",
+    "original photo",
+    "attached image",
+    "user's face",
+    "keep the face",
+    "exact same face",
+    "replace the",
+    "default=",
+    "argument name=",
+)
+
+_FORBIDDEN_CUE_WORDS = (
+    "person",
+    "woman",
+    "man ",
+    "girl",
+    "boy",
+    "face",
+    "facial",
+    "portrait of",
+    "subject",
+    "provided",
+    "uploaded",
+    "reference",
+    "argument",
+    "default",
+    "palette",
+    "template",
+    "placeholder",
+    "text",
+    "logo",
+    "watermark",
+    "caption",
+    "title",
+    "label",
+    "button",
+)
+
+
+def _is_noisy_template(text: str) -> bool:
+    low = (text or "").lower()
+    if "{" in low or "}" in low:
+        return True
+    return any(pat in low for pat in _TEMPLATE_NOISE_PATTERNS)
+
+
+def extract_style_cues(
+    template: PromptTemplate | str,
+    max_chars: int = 180,
+    prefer_3d: bool = False,
+) -> str:
     """
-    Extract concise lighting, camera, and visual-style phrasing from a prompt template
-    for safe injection into Agent 4 without overriding character/object identity locks.
+    Extract concise, clean lighting, camera, and visual-style phrasing from a prompt
+    template for safe injection into Agent 4 without overriding character/object identity
+    locks or leaking template placeholders (`{argument ...}`, `provided image`, etc.).
     """
     raw = template.content if isinstance(template, PromptTemplate) else str(template or "")
-    # Strip URLs, markdown links, and bracketed instructions
+    # Reject/strip URLs and any placeholder syntax first
     cleaned = re.sub(r"https?://\S+", "", raw)
+    cleaned = re.sub(r"\{[^}]*\}", "", cleaned)
     cleaned = re.sub(r"\[[^\]]*\]", "", cleaned)
+    cleaned = re.sub(r"<[^>]*>", "", cleaned)
+    cleaned = re.sub(r'["\'`]', "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
-    # Keep only style-rich clauses (avoid dumping long unrelated character stories)
-    clauses = [c.strip(" .;,") for c in re.split(r"[,;\n]+", cleaned) if c.strip()]
+    # Keep only pure lighting/camera/rendering clauses (no subjects/placeholders/text)
+    clauses = [c.strip(" .;,:") for c in re.split(r"[,;.\n]+", cleaned) if c.strip()]
     style_terms = (
         "lighting", "light", "cinematic", "camera", "angle", "lens", "macro",
         "close-up", "wide shot", "depth of field", "bokeh", "3d", "pixar",
-        "rendered", "render", "illustration", "glow", "warm", "vibrant",
-        "volumetric", "dramatic", "pastel", "color", "mood", "shadow", "rim",
-        "studio", "soft", "crisp", "detailed", "composition", "framing",
+        "render", "glow", "warm", "vibrant", "volumetric", "dramatic",
+        "pastel", "mood", "shadow", "rim", "studio", "soft", "crisp",
+        "composition", "framing", "backlit", "sunlight", "golden hour",
     )
-    picked = [c for c in clauses if any(term in c.lower() for term in style_terms)]
-    result = ", ".join(picked if picked else clauses[:4])
-    if len(result) > max_chars:
-        result = result[:max_chars].rsplit(" ", 1)[0].rstrip(",; ")
-    return result.strip()
+    picked: list[str] = []
+    seen_low: set[str] = set()
+    for c in clauses:
+        low = c.lower()
+        if len(c) < 6 or len(c) > 65:
+            continue
+        if any(bad in low for bad in _FORBIDDEN_CUE_WORDS):
+            continue
+        if any(pat in low for pat in _TEMPLATE_NOISE_PATTERNS):
+            continue
+        if prefer_3d and ("flat color" in low or "vector" in low or "2d" in low):
+            continue
+        if not any(term in low for term in style_terms):
+            continue
+        if low in seen_low:
+            continue
+        seen_low.add(low)
+        picked.append(c)
+        if len(", ".join(picked)) >= max_chars:
+            break
+
+    # Join only whole complete clauses so we never truncate mid-phrase
+    final_parts: list[str] = []
+    total = 0
+    for c in picked:
+        add_len = len(c) + (2 if final_parts else 0)
+        if total + add_len > max_chars:
+            break
+        final_parts.append(c)
+        total += add_len
+    return ", ".join(final_parts).strip()
 
 
 def build_agent4_style_hint(
@@ -285,25 +371,30 @@ def build_agent4_style_hint(
     category: str | None = None,
 ) -> dict[str, Any]:
     """
-    Convenience helper for Agent 4: picks top matching template and returns concise
-    style cues plus source attribution (never overrides identity/no-text guards).
+    Convenience helper for Agent 4: picks the best CLEAN matching template (skipping
+    placeholder/edit-my-photo templates) and returns concise lighting/camera cues plus
+    source attribution. Never injects malformed placeholders.
     """
-    matches = recommend_prompts(query, category=category, limit=1, require_preview_image=True)
-    if not matches:
-        return {
-            "style_cues": "",
-            "template_id": None,
-            "template_title": "",
-            "category": infer_category(query, mode=category),
-            "preview_image_url": "",
-            "attribution": ATTRIBUTION_FOOTER,
-        }
-    best = matches[0]
+    prefer_3d = "3d" in (query or "").lower() or "pixar" in (query or "").lower()
+    candidates = recommend_prompts(query, category=category, limit=5, require_preview_image=True)
+    for cand in candidates:
+        if _is_noisy_template(cand.content):
+            continue
+        cues = extract_style_cues(cand, prefer_3d=prefer_3d)
+        if len(cues) >= 12:
+            return {
+                "style_cues": cues,
+                "template_id": cand.id,
+                "template_title": cand.title,
+                "category": cand.category,
+                "preview_image_url": cand.preview_image_url,
+                "attribution": ATTRIBUTION_FOOTER,
+            }
     return {
-        "style_cues": extract_style_cues(best),
-        "template_id": best.id,
-        "template_title": best.title,
-        "category": best.category,
-        "preview_image_url": best.preview_image_url,
+        "style_cues": "",
+        "template_id": None,
+        "template_title": "",
+        "category": infer_category(query, mode=category),
+        "preview_image_url": "",
         "attribution": ATTRIBUTION_FOOTER,
     }
