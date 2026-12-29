@@ -29,6 +29,7 @@ from app.services.agents import (
     ResearchAgent,
     ScenePlanningAgent,
 )
+from app.services.agents.audio_script_agent import AudioScriptAgent
 from app.services.agents.prompt_library_skill import (
     ATTRIBUTION_FOOTER,
     build_agent4_style_hint,
@@ -292,4 +293,51 @@ def search_prompt_templates(
         "templates": [m.to_dict(preview_chars=140) for m in matches],
         "style_hint": build_agent4_style_hint(query, category=category) if query.strip() else None,
         "attribution": ATTRIBUTION_FOOTER,
+    }
+
+
+@router.post("/projects/{project_id}/generate-audio-script")
+async def generate_project_audio_script(
+    project_id: int,
+    language: str | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Agent 8: Deeply read the complete project (topic, script, storyboard scenes,
+    image & video prompts) and return a clean, copy-paste-ready TTS audio script
+    in smooth spoken paragraphs + delivery notes.
+    """
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    scenes = db.query(Scene).filter(Scene.project_id == project_id).order_by(Scene.order_index.asc()).all()
+    scene_dicts = [
+        {
+            "order_index": s.order_index,
+            "story_phase": s.story_phase,
+            "title": s.title,
+            "duration_seconds": s.duration_seconds,
+            "dialogue_hindi": s.dialogue_hindi,
+            "narration_text": s.narration_text,
+            "visual_description": s.visual_description,
+            "image_prompt": s.image_prompt,
+            "video_prompt": s.video_prompt,
+        }
+        for s in scenes
+    ]
+    total_dur = sum(max(1, int(s.duration_seconds or 6)) for s in scenes) or (
+        int(project.target_duration_seconds or 55)
+    )
+    res = await AudioScriptAgent().generate(
+        project_title=project.title,
+        topic=project.topic or project.title,
+        script_text=project.script_text or "",
+        scenes=scene_dicts,
+        language=language or project.language or "hi",
+        target_duration_seconds=total_dur,
+    )
+    return {
+        "project_id": project_id,
+        "project_title": project.title,
+        **res.to_dict(),
     }

@@ -590,4 +590,26 @@ export const api = {
       attribution: string;
     }>(`/api/ai/prompt-templates?${params.toString()}`);
   },
+
+  generateAudioScript: (projectId: number, language?: string) => {
+    const qs = language ? `?language=${encodeURIComponent(language)}` : "";
+    return request<{
+      project_id: number;
+      project_title: string;
+      audio_script: string;
+      delivery_notes: {
+        word_count: number;
+        estimated_read_seconds: number;
+        estimated_read_display: string;
+        wpm: number;
+        suggested_tone: string;
+        fits_60s_shorts: boolean;
+        pacing_note: string;
+      };
+      provider_used: string;
+      rules_applied: string[];
+    }>(`/api/ai/projects/${projectId}/generate-audio-script${qs}`, {
+      method: "POST",
+    });
+  },
 };
