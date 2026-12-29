@@ -19,6 +19,11 @@ DEFAULT_WPM = 140
 SHORTS_MAX_SECONDS = 60
 
 
+def _redact_secrets(text: str) -> str:
+    """Never leak API keys inside provider_used status badges returned to the UI."""
+    return re.sub(r"(key=)[^&\s'\"]+", r"\1***", str(text or ""))
+
+
 @dataclass
 class AudioDeliveryNotes:
     word_count: int
@@ -347,7 +352,7 @@ class AudioScriptAgent:
                 scenes=scenes,
                 language=language,
             )
-            provider_used = f"fallback ({status})"
+            provider_used = f"fallback ({_redact_secrets(status)})"
 
         notes = compute_delivery_notes(
             clean_script,
