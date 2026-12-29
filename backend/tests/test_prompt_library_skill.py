@@ -129,7 +129,13 @@ def test_enrich_storyboard_auto_applies_curated_style_cues(monkeypatch) -> None:
         ],
         objects=[],
         phases=[
-            StructuredPhase(phase_name=p, duration_seconds=6, narration="Test narration line.")
+            StructuredPhase(
+                phase_name=p,
+                duration_seconds=6,
+                narration="Test narration line.",
+                visual_description="Golu floats near glowing stars",
+                story_purpose="Advance the story",
+            )
             for p in StoryPhase
         ],
     )
