@@ -29,6 +29,12 @@ from app.services.agents import (
     ResearchAgent,
     ScenePlanningAgent,
 )
+from app.services.agents.prompt_library_skill import (
+    ATTRIBUTION_FOOTER,
+    build_agent4_style_hint,
+    list_categories,
+    recommend_prompts,
+)
 from app.services.providers.gemini_service import shared_gemini_service
 from app.services.providers.text_providers import get_active_text_provider
 
@@ -260,3 +266,30 @@ def get_project_qc_report(project_id: int, db: Session = Depends(get_db)) -> Fin
     if not project.qc_report_json:
         return None
     return FinalQcReport.model_validate_json(project.qc_report_json)
+
+
+@router.get("/prompt-templates/categories")
+def get_prompt_template_categories() -> dict:
+    """List curated Gyaankegolu-relevant prompt library categories (MIT, YouMind)."""
+    return {
+        "categories": list_categories(),
+        "attribution": ATTRIBUTION_FOOTER,
+    }
+
+
+@router.get("/prompt-templates")
+def search_prompt_templates(
+    query: str = "",
+    category: str | None = None,
+    limit: int = 3,
+) -> dict:
+    """Recommend up to 5 curated visual prompt templates (with preview images)."""
+    matches = recommend_prompts(query, category=category, limit=limit, require_preview_image=True)
+    return {
+        "query": query,
+        "category": category or (matches[0].category if matches else ""),
+        "count": len(matches),
+        "templates": [m.to_dict(preview_chars=140) for m in matches],
+        "style_hint": build_agent4_style_hint(query, category=category) if query.strip() else None,
+        "attribution": ATTRIBUTION_FOOTER,
+    }

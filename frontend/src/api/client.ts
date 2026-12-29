@@ -558,4 +558,36 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  searchPromptTemplates: (query: string, category?: string, limit = 3) => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("query", query.trim());
+    if (category) params.set("category", category);
+    params.set("limit", String(limit));
+    return request<{
+      query: string;
+      category: string;
+      count: number;
+      templates: {
+        id: number | string;
+        category: string;
+        title: string;
+        description: string;
+        content: string;
+        content_preview: string;
+        preview_image_url: string;
+        need_reference_images: boolean;
+        score: number;
+      }[];
+      style_hint: {
+        style_cues: string;
+        template_id: number | string | null;
+        template_title: string;
+        category: string;
+        preview_image_url: string;
+        attribution: string;
+      } | null;
+      attribution: string;
+    }>(`/api/ai/prompt-templates?${params.toString()}`);
+  },
 };

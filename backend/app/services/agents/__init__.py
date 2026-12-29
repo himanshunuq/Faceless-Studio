@@ -600,12 +600,22 @@ class ImagePromptAgent:
             f"Negative: no text, no watermark, no logo, no extra main character."
         )
 
-    async def refine(self, scene_title: str, visual_description: str, character_desc: str, visual_style: str) -> tuple[dict[str, str], str]:
+    async def refine(
+        self,
+        scene_title: str,
+        visual_description: str,
+        character_desc: str,
+        visual_style: str,
+        style_cues: str = "",
+    ) -> tuple[dict[str, str], str]:
         clean_vis = _sanitize_image_prompt_text(visual_description)
         clean_char = _sanitize_image_prompt_text(character_desc)
+        clean_cues = _sanitize_image_prompt_text(style_cues) if style_cues else ""
+        cues_line = f"Optional lighting/camera style cues (do NOT change character identity): {clean_cues}\n" if clean_cues else ""
         prompt = (
             f"Refine an image-generation prompt (Meta AI / Muse AI) for a pure visual scene.\n"
             f"Visual: {clean_vis}\nCharacter: {clean_char}\nStyle: {visual_style}\n"
+            f"{cues_line}"
             "STRICT: Do NOT include video titles, subtitles, meta-labels (like 'Visual Guide', 'विज़ुअल गाइड', '(part 2/2)'), or text instructions.\n"
             f"End image_prompt with: {_IMAGE_PROMPT_NO_TEXT_SUFFIX}\n"
             "Return JSON with keys: image_prompt, negative_prompt, camera_angle, lighting_environment."
@@ -617,9 +627,10 @@ class ImagePromptAgent:
                 cleaned_prompt = f"{cleaned_prompt}. {_IMAGE_PROMPT_NO_TEXT_SUFFIX}"
             parsed["image_prompt"] = cleaned_prompt
             return parsed, "gemini"
+        fallback_style = f"{visual_style}, {clean_cues}" if clean_cues else visual_style
         return (
             {
-                "image_prompt": f"{visual_style}, {clean_char}, {clean_vis}, vertical 9:16. {_IMAGE_PROMPT_NO_TEXT_SUFFIX}",
+                "image_prompt": f"{fallback_style}, {clean_char}, {clean_vis}, vertical 9:16. {_IMAGE_PROMPT_NO_TEXT_SUFFIX}",
                 "negative_prompt": _BASE_NEGATIVE_PROMPT,
                 "camera_angle": "Dramatic close-up, 9:16 vertical",
                 "lighting_environment": "Volumetric studio lighting",
