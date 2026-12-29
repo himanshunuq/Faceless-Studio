@@ -43,8 +43,11 @@ export function StoryboardStudio({
 
   if (!project) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-        Select a project to build its storyboard and image/video prompts.
+      <div className="space-y-5">
+        <div className="rounded-2xl border border-[#DCE5C8] bg-white p-8 text-center text-sm text-[#586342] shadow-sm">
+          Select or create a project to build its storyboard and image/video prompts.
+        </div>
+        <PromptStylePicker defaultQuery="3D cartoon story" />
       </div>
     );
   }
