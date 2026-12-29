@@ -300,12 +300,15 @@ def search_prompt_templates(
 async def generate_project_audio_script(
     project_id: int,
     language: str | None = None,
+    channel_format: str = "gyaankegolu",
     db: Session = Depends(get_db),
 ) -> dict:
     """
-    Agent 8: Deeply read the complete project (topic, script, storyboard scenes,
-    image & video prompts) and return a clean, copy-paste-ready TTS audio script
-    in smooth spoken paragraphs + delivery notes.
+    Agent 8 (Wick Production Edition): Deeply read the complete project (topic,
+    script, storyboard scenes, image & video prompts) and return:
+      1. per_scene_lines (timed table with word budget status)
+      2. audio_script (ONE clean copy-paste TTS-ready paragraph)
+      3. delivery_notes (~130 WPM, scene math, license guardrails, QC checklist)
     """
     project = db.get(Project, project_id)
     if not project:
@@ -316,6 +319,7 @@ async def generate_project_audio_script(
             "order_index": s.order_index,
             "story_phase": s.story_phase,
             "title": s.title,
+            "speaker": s.speaker,
             "duration_seconds": s.duration_seconds,
             "dialogue_hindi": s.dialogue_hindi,
             "narration_text": s.narration_text,
@@ -326,7 +330,7 @@ async def generate_project_audio_script(
         for s in scenes
     ]
     total_dur = sum(max(1, int(s.duration_seconds or 6)) for s in scenes) or (
-        int(project.target_duration_seconds or 55)
+        int(project.target_duration_seconds or 60)
     )
     res = await AudioScriptAgent().generate(
         project_title=project.title,
@@ -335,6 +339,7 @@ async def generate_project_audio_script(
         scenes=scene_dicts,
         language=language or project.language or "hi",
         target_duration_seconds=total_dur,
+        channel_format=channel_format,
     )
     return {
         "project_id": project_id,

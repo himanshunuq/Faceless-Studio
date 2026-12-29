@@ -591,24 +591,50 @@ export const api = {
     }>(`/api/ai/prompt-templates?${params.toString()}`);
   },
 
-  generateAudioScript: (projectId: number, language?: string) => {
-    const qs = language ? `?language=${encodeURIComponent(language)}` : "";
+  generateAudioScript: (
+    projectId: number,
+    language?: string,
+    channelFormat: "gyaankegolu" | "tuntuntoli" = "gyaankegolu"
+  ) => {
+    const params = new URLSearchParams();
+    if (language) params.set("language", language);
+    params.set("channel_format", channelFormat);
     return request<{
       project_id: number;
       project_title: string;
+      channel_format: string;
+      per_scene_lines: {
+        scene_number: number;
+        time_window: string;
+        duration_seconds: number;
+        speaker: string;
+        spoken_line: string;
+        word_count: number;
+        budget_min: number;
+        budget_max: number;
+        budget_status: "ok" | "short" | "over";
+      }[];
       audio_script: string;
       delivery_notes: {
+        channel_format: string;
         word_count: number;
         estimated_read_seconds: number;
         estimated_read_display: string;
         wpm: number;
+        scene_count: number;
+        scene_math: string;
+        target_runtime_seconds: number;
+        target_word_range: string;
         suggested_tone: string;
         fits_60s_shorts: boolean;
         pacing_note: string;
+        script_choice: string;
+        voice_license_note: string;
+        qc_checklist: { label: string; passed: boolean }[];
       };
       provider_used: string;
       rules_applied: string[];
-    }>(`/api/ai/projects/${projectId}/generate-audio-script${qs}`, {
+    }>(`/api/ai/projects/${projectId}/generate-audio-script?${params.toString()}`, {
       method: "POST",
     });
   },
