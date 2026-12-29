@@ -535,14 +535,35 @@ _META_LABEL_PATTERNS = (
 )
 
 
+_COPYRIGHT_CHARACTER_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    (r"\btom\s+(?:and|&|और)\s+jerry\b", "original playful cartoon cat and mouse"),
+    (r"\bmickey\s+mouse\b", "original cheerful cartoon mouse"),
+    (r"\bminnie\s+mouse\b", "original cheerful cartoon mouse with a bow"),
+    (r"\bdoraemon\b", "original round blue robotic cartoon cat"),
+    (r"\bshin\s*-?\s*chan\b", "original mischievous little cartoon boy"),
+    (r"\bchhota\s+bheem\b", "original brave young cartoon hero"),
+    (r"\bpikachu\b", "original cute yellow electric cartoon creature"),
+    (r"\bsponge\s*bob\b", "original cheerful yellow cartoon sponge"),
+    (r"\bspider\s*-?\s*man\b", "original agile masked superhero"),
+    (r"\bbat\s*man\b", "original caped night superhero"),
+    (r"\bsuper\s*man\b", "original flying caped superhero"),
+    (r"\bnaruto\b", "original energetic young ninja hero"),
+)
+
+
 def _sanitize_image_prompt_text(text: str, story_title: str = "") -> str:
     """
-    Strip video titles, subtitles, and meta-labels from image prompt fields so
-    image generators render only the pure visual scene with zero baked-in text.
+    Strip video titles, subtitles, meta-labels, and copyrighted franchise character
+    names from image prompt fields so image generators render clean, policy-safe
+    original visual scenes with zero baked-in text.
     """
     out = str(text or "").strip()
     if not out:
         return ""
+
+    # Replace copyrighted franchise names with safe original visual descriptions
+    for pat, repl in _COPYRIGHT_CHARACTER_REPLACEMENTS:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
 
     # Strip full story_title and colon/dash-separated sub-titles
     candidates: list[str] = []
@@ -702,6 +723,7 @@ class ImagePromptAgent:
             "STRICT RULES:\n"
             "1. Do NOT include any video titles, subtitles, or meta-labels (e.g. 'Visual Guide', 'विज़ुअल गाइड', '(part 1/2)', '(part 2/2)').\n"
             "2. Describe only the pure visual scene: characters, physical actions, expressions, lighting, props, environment, and camera framing.\n"
+            "3. NEVER use copyrighted franchise character names (e.g. Tom and Jerry, Mickey Mouse, Doraemon); describe original characters instead.\n"
             f"Scenes:\n{_json.dumps(compact_scenes, ensure_ascii=False, indent=2)}\n\n"
             "Return strict JSON array of objects (one per scene in order) with keys: "
             "order_index, frame_composition (concise English single-frame visual detail), extra_negatives (comma-separated string)."
@@ -767,8 +789,13 @@ class ImagePromptAgent:
             extra = enrichment_by_order.get(order_idx, {})
             frame_comp = _sanitize_image_prompt_text(str(extra.get("frame_composition") or ""), story_title)
 
+            style_header = (
+                effective_style
+                if "vertical" in effective_style.lower() or handoff_model.aspect_ratio.lower() in effective_style.lower()
+                else f"{effective_style}, vertical {handoff_model.aspect_ratio}"
+            )
             prompt_parts = [
-                f"{effective_style}, vertical {handoff_model.aspect_ratio}",
+                style_header,
                 f"Shot: {_sanitize_image_prompt_text(str(updated.get('camera_angle', 'Medium Shot, 9:16 vertical')), story_title)}",
                 f"Lighting: {_sanitize_image_prompt_text(str(updated.get('lighting_environment', 'Warm natural daylight')), story_title)}",
             ]

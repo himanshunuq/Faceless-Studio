@@ -172,3 +172,24 @@ def test_enrich_storyboard_auto_applies_curated_style_cues(monkeypatch) -> None:
     assert "Visual mood & lighting:" in prompt
     assert "Golu: Cute small 3D explorer" in prompt
     assert "no text" in prompt.lower()
+
+
+def test_agent4_neutralizes_copyrighted_names_and_dedupes_vertical_916() -> None:
+    from app.services.agents import _sanitize_image_prompt_text
+    from app.services.agents.script_intake import _infer_dynamic_visual_style
+
+    cleaned = _sanitize_image_prompt_text(
+        "कार्टून में तो Tom और Jerry रोज केक काटते हैं, Mickey Mouse aur Doraemon bhi"
+    )
+    assert "tom" not in cleaned.lower()
+    assert "jerry" not in cleaned.lower()
+    assert "original playful cartoon cat and mouse" in cleaned.lower()
+    assert "mickey mouse" not in cleaned.lower()
+    assert "doraemon" not in cleaned.lower()
+
+    style = _infer_dynamic_visual_style(
+        "बिल्ली और चूहे का जन्मदिन! Happy Birthday Celebration",
+        content_type="educational_explainer",
+    )
+    assert "cartoon" in style.lower()
+    assert "educational explainer" not in style.lower()
