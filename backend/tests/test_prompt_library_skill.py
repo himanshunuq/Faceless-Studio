@@ -100,3 +100,52 @@ def test_prompt_template_api_endpoints() -> None:
     assert body["count"] <= 2
     assert body["attribution"] == ATTRIBUTION_FOOTER
     assert all(t["preview_image_url"].startswith("http") for t in body["templates"])
+
+
+def test_enrich_storyboard_auto_applies_curated_style_cues(monkeypatch) -> None:
+    from app.schemas import StoryCharacter, StoryHandoffPayload, StoryPhase, StructuredPhase
+    from app.services.agents import shared_gemini_service
+
+    async def fake_none(agent_name: str, prompt: str):
+        return None, "disabled"
+
+    monkeypatch.setattr(shared_gemini_service, "generate_json", fake_none)
+    handoff = StoryHandoffPayload(
+        story_title="Galaxy Cartoon Adventure",
+        hook_line="Watch this tiny hero explore space!",
+        seekh="Curiosity opens new worlds.",
+        target_duration_seconds=36,
+        language="en",
+        aspect_ratio="9:16",
+        characters=[
+            StoryCharacter(
+                character_id="hero",
+                name="Golu",
+                role="protagonist",
+                personality="Curious and brave",
+                visual_appearance="Cute small 3D explorer",
+                distinguishing_features="Bright yellow scarf",
+            )
+        ],
+        objects=[],
+        phases=[
+            StructuredPhase(phase_name=p, duration_seconds=6, narration="Test narration line.")
+            for p in StoryPhase
+        ],
+    )
+    scenes = [
+        {
+            "order_index": 1,
+            "story_phase": "DECLARE",
+            "visual_description": "Golu floats near glowing stars",
+            "character_ids": ["hero"],
+            "object_ids": [],
+            "camera_angle": "Wide Shot",
+            "lighting_environment": "Cosmic glow",
+        }
+    ]
+    enriched, _ = asyncio.run(ImagePromptAgent().enrich_storyboard(scenes, handoff))
+    prompt = enriched[0]["image_prompt"]
+    assert "Visual mood & lighting:" in prompt
+    assert "Golu: Cute small 3D explorer" in prompt
+    assert "no text" in prompt.lower()

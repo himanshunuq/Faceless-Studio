@@ -679,9 +679,26 @@ class ImagePromptAgent:
             }
             for idx, sc in enumerate(scenes, start=1)
         ]
+        from app.services.agents.prompt_library_skill import build_agent4_style_hint
+
+        auto_hint = build_agent4_style_hint(
+            f"{handoff_model.story_title or ''} {effective_style}"
+        )
+        auto_style_cues = _sanitize_image_prompt_text(
+            str(auto_hint.get("style_cues") or ""),
+            handoff_model.story_title or "",
+        )
+        auto_cues_line = (
+            f"Optional curated lighting/camera cues from '{auto_hint.get('template_title')}' "
+            f"(NEVER change character/object identity or add text/labels): {auto_style_cues}\n"
+            if auto_style_cues
+            else ""
+        )
+
         prompt = (
             f"Enrich single-frame pure visual storytelling composition and scene-specific negative terms for {len(scenes)} scenes.\n"
             f"Style: {effective_style}, vertical {handoff_model.aspect_ratio}.\n"
+            f"{auto_cues_line}"
             "STRICT RULES:\n"
             "1. Do NOT include any video titles, subtitles, or meta-labels (e.g. 'Visual Guide', 'विज़ुअल गाइड', '(part 1/2)', '(part 2/2)').\n"
             "2. Describe only the pure visual scene: characters, physical actions, expressions, lighting, props, environment, and camera framing.\n"
@@ -773,6 +790,8 @@ class ImagePromptAgent:
             clean_vis_desc = _sanitize_image_prompt_text(str(updated.get("visual_description") or ""), story_title)
             if clean_vis_desc:
                 prompt_parts.append(f"Scene: {clean_vis_desc}")
+            if auto_style_cues:
+                prompt_parts.append(f"Visual mood & lighting: {auto_style_cues}")
             if frame_comp:
                 prompt_parts.append(f"Detail: {frame_comp}")
             prompt_parts.append(_IMAGE_PROMPT_NO_TEXT_SUFFIX)
