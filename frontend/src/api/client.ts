@@ -558,4 +558,84 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  searchPromptTemplates: (query: string, category?: string, limit = 3) => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("query", query.trim());
+    if (category) params.set("category", category);
+    params.set("limit", String(limit));
+    return request<{
+      query: string;
+      category: string;
+      count: number;
+      templates: {
+        id: number | string;
+        category: string;
+        title: string;
+        description: string;
+        content: string;
+        content_preview: string;
+        preview_image_url: string;
+        need_reference_images: boolean;
+        score: number;
+      }[];
+      style_hint: {
+        style_cues: string;
+        template_id: number | string | null;
+        template_title: string;
+        category: string;
+        preview_image_url: string;
+        attribution: string;
+      } | null;
+      attribution: string;
+    }>(`/api/ai/prompt-templates?${params.toString()}`);
+  },
+
+  generateAudioScript: (
+    projectId: number,
+    language?: string,
+    channelFormat: "gyaankegolu" | "tuntuntoli" = "gyaankegolu"
+  ) => {
+    const params = new URLSearchParams();
+    if (language) params.set("language", language);
+    params.set("channel_format", channelFormat);
+    return request<{
+      project_id: number;
+      project_title: string;
+      channel_format: string;
+      per_scene_lines: {
+        scene_number: number;
+        time_window: string;
+        duration_seconds: number;
+        speaker: string;
+        spoken_line: string;
+        word_count: number;
+        budget_min: number;
+        budget_max: number;
+        budget_status: "ok" | "short" | "over";
+      }[];
+      audio_script: string;
+      delivery_notes: {
+        channel_format: string;
+        word_count: number;
+        estimated_read_seconds: number;
+        estimated_read_display: string;
+        wpm: number;
+        scene_count: number;
+        scene_math: string;
+        target_runtime_seconds: number;
+        target_word_range: string;
+        suggested_tone: string;
+        fits_60s_shorts: boolean;
+        pacing_note: string;
+        script_choice: string;
+        voice_license_note: string;
+        qc_checklist: { label: string; passed: boolean }[];
+      };
+      provider_used: string;
+      rules_applied: string[];
+    }>(`/api/ai/projects/${projectId}/generate-audio-script?${params.toString()}`, {
+      method: "POST",
+    });
+  },
 };

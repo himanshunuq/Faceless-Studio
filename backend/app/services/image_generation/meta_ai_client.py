@@ -322,11 +322,41 @@ class MetaAiClient:
                         prompt=prompt,
                         error_message="Rate limit reached on Meta AI.",
                     )
+                if any(
+                    tok in body_text
+                    for tok in (
+                        "i couldn't generate that image",
+                        "couldn't generate that image",
+                        "unable to generate that image",
+                        "i can't generate that image",
+                    )
+                ):
+                    return MetaAiImageGenerationReport(
+                        status="failed",
+                        prompt=prompt,
+                        error_message=(
+                            "Meta AI refused to generate this image (policy or copyrighted character name). "
+                            "Sanitize character names / sensitive phrasing and retry."
+                        ),
+                    )
 
+                expect_vertical = "9:16" in (prompt or "") or "vertical" in (prompt or "").lower()
                 imgs_now = page.locator("img")
                 count = await imgs_now.count()
                 for i in range(count - 1, -1, -1):
                     img = imgs_now.nth(i)
+                    # Never grab stale thumbnails from sidebar/pinned chat history
+                    in_sidebar = False
+                    try:
+                        in_sidebar = bool(
+                            await img.evaluate(
+                                "el => Boolean(el.closest('nav, aside, [role=\"navigation\"], [aria-label*=\"history\" i], [aria-label*=\"sidebar\" i]'))"
+                            )
+                        )
+                    except Exception:
+                        in_sidebar = False
+                    if in_sidebar:
+                        continue
                     src = await img.get_attribute("src") or ""
                     try:
                         csrc_raw = await img.evaluate("e => e.currentSrc || ''")
@@ -339,9 +369,13 @@ class MetaAiClient:
                     dims = await img.evaluate(
                         "el => ({w: el.naturalWidth || 0, h: el.naturalHeight || 0})"
                     )
-                    if dims["w"] >= 256 and dims["h"] >= 256:
-                        new_img_src = candidate
-                        break
+                    if dims["w"] < 256 or dims["h"] < 256:
+                        continue
+                    # Reject square/landscape pinned images when we explicitly requested vertical 9:16
+                    if expect_vertical and dims["h"] <= dims["w"]:
+                        continue
+                    new_img_src = candidate
+                    break
                 if new_img_src:
                     break
 

@@ -1,0 +1,26 @@
+{
+  "source": "https://github.com/YouMind-OpenLab/nano-banana-pro-prompts-recommend-skill",
+  "license": "MIT",
+  "updatedAt": "2026-11-28T07:14:32.513Z",
+  "totalPrompts": 1543,
+  "categories": [
+    {
+      "slug": "comic-storyboard",
+      "title": "Comic / Storyboard",
+      "file": "comic-storyboard.json",
+      "count": 705
+    },
+    {
+      "slug": "infographic-edu-visual",
+      "title": "Infographic / Edu Visual",
+      "file": "infographic-edu-visual.json",
+      "count": 607
+    },
+    {
+      "slug": "youtube-thumbnail",
+      "title": "YouTube Thumbnail",
+      "file": "youtube-thumbnail.json",
+      "count": 231
+    }
+  ]
+}

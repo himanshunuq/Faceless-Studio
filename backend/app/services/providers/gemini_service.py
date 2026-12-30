@@ -54,47 +54,58 @@ class SharedGeminiService:
         if elapsed < self._min_interval_seconds:
             await asyncio.sleep(self._min_interval_seconds - elapsed)
 
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.gemini_model}:generateContent"
-        )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json"},
         }
 
+        models_to_try = [settings.gemini_model]
+        if settings.gemini_model != "gemini-flash-lite-latest":
+            models_to_try.append("gemini-flash-lite-latest")
+
         last_err = ""
         start = time.monotonic()
-        for attempt in range(settings.gemini_max_retries + 1):
-            try:
-                self._last_call_ts = time.monotonic()
-                async with httpx.AsyncClient(timeout=settings.gemini_timeout_seconds) as client:
-                    resp = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
+        for model_name in models_to_try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model_name}:generateContent"
+            )
+            for attempt in range(settings.gemini_max_retries + 1):
+                try:
+                    self._last_call_ts = time.monotonic()
+                    async with httpx.AsyncClient(timeout=settings.gemini_timeout_seconds) as client:
+                        resp = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
 
-                if resp.status_code == 402:
-                    last_err = "HTTP 402 Payment Required: Google AI Studio prepayment credits depleted."
-                    break
-                if resp.status_code in (429, 500, 502, 503) and attempt < settings.gemini_max_retries:
-                    await asyncio.sleep(1.0 * (attempt + 1))
-                    continue
+                    if resp.status_code == 402:
+                        last_err = "HTTP 402 Payment Required: Google AI Studio prepayment credits depleted."
+                        stats.failures += 1
+                        stats.last_error = last_err
+                        stats.last_latency_ms = int((time.monotonic() - start) * 1000)
+                        return None, last_err
+                    if resp.status_code in (429, 500, 502, 503) and attempt < settings.gemini_max_retries:
+                        await asyncio.sleep(1.0 * (attempt + 1))
+                        continue
+                    if resp.status_code == 429 and model_name != models_to_try[-1]:
+                        last_err = f"HTTP 429 on {model_name}; retrying with fallback model"
+                        break
 
-                resp.raise_for_status()
-                data = resp.json()
-                raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = _extract_json_block(raw_text)
-                if parsed is None:
-                    stats.failures += 1
-                    stats.last_error = f"JSON parse failed. Raw snippet: {raw_text[:240]}"
+                    resp.raise_for_status()
+                    data = resp.json()
+                    raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = _extract_json_block(raw_text)
+                    if parsed is None:
+                        stats.failures += 1
+                        stats.last_error = f"JSON parse failed. Raw snippet: {raw_text[:240]}"
+                        stats.last_latency_ms = int((time.monotonic() - start) * 1000)
+                        return None, stats.last_error
+                    stats.successes += 1
+                    stats.last_error = ""
                     stats.last_latency_ms = int((time.monotonic() - start) * 1000)
-                    return None, stats.last_error
-                stats.successes += 1
-                stats.last_error = ""
-                stats.last_latency_ms = int((time.monotonic() - start) * 1000)
-                return parsed, "ok"
-            except Exception as exc:
-                last_err = str(exc)
-                if attempt < settings.gemini_max_retries:
-                    await asyncio.sleep(0.8 * (attempt + 1))
+                    return parsed, "ok"
+                except Exception as exc:
+                    last_err = re.sub(r"(key=)[^&\s'\"]+", r"\1***", str(exc))
+                    if attempt < settings.gemini_max_retries:
+                        await asyncio.sleep(0.8 * (attempt + 1))
 
         stats.failures += 1
         stats.last_error = last_err

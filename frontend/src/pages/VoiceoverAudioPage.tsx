@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pause, Play, RefreshCw, RotateCcw, Square, Volume2 } from "lucide-react";
 import { api } from "../api/client";
+import { AudioScriptCard } from "../components/AudioScriptCard";
 import type { BulkAudioJob, Project, Scene } from "../types/studio";
 
 interface VoiceoverAudioPageProps {
@@ -89,6 +90,8 @@ export function VoiceoverAudioPage({
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
+      <AudioScriptCard project={project} />
+
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-[#2C351B]">

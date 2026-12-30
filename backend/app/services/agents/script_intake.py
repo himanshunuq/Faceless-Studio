@@ -172,6 +172,16 @@ def _infer_dynamic_visual_style(text: str, content_type: str = "educational_expl
         return "Cinematic 3D cosmic science documentary style, high-contrast nebula and orbital lighting, vertical 9:16"
     if any(k in low for k in ("heart", "brain", "blood", "body", "dna", "cell", "organ", "शरीर", "दिल", "दिमाग")):
         return "Clean 3D medical/biological explainer animation style, translucent anatomical cross-sections, vertical 9:16"
+    if any(
+        k in low
+        for k in (
+            "birthday", "जन्मदिन", "party", "celebration", "cake", "केक",
+            "cartoon", "कार्टून", "comedy", "funny", "मज़ेदार", "कहानी",
+            "cat", "mouse", "बिल्ली", "चूहे", "चूहा", "friendship", "दोस्ती",
+            "moral", "seekh", "सीख",
+        )
+    ):
+        return "High-quality 3D animated family-friendly cartoon style, warm expressive lighting, vertical 9:16"
     if content_type in ("educational_explainer", "science_fact"):
         return "Modern 3D educational explainer animation style, crisp topic-matched environments with clean visual clarity, vertical 9:16"
     return "High-quality 3D animated family-friendly cartoon style, vertical 9:16"
