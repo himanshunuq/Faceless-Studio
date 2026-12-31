@@ -42,6 +42,49 @@ _BASE_NEGATIVE_PROMPT = (
 )
 
 
+_DISTINCT_ENVIRONMENTS: tuple[str, ...] = (
+    "Colorful sunlit festive street bazaar with marigold garlands, hanging brass bells, and floating paper flags",
+    "Vibrant pastel rooftop terrace at golden hour with string lights, fluttering dupattas, and colorful kites overhead",
+    "Lively decorated village courtyard stage with swirling marigold petals and warm spotlights",
+    "Glowing twilight carnival promenade with warm bokeh bulbs, wet cobblestone reflections, and lanterns",
+    "Bougainvillea-draped colonial balcony overlooking a sunset town with drifting golden dust motes",
+    "Golden mustard-flower field swaying in warm breeze with volumetric sunbeams piercing low mist",
+    "Rain-slicked festive alley reflecting colorful neon and warm lantern lights with soft ripples",
+    "Mirror-lake wooden rowboat at twilight with live sky reflections, floating diyas, and golden fireflies",
+    "Sparkling bangle bazaar glowing with jewel-toned glass displays, warm rim light, and floating petals",
+    "Cozy sunset chai tapri street corner with warm tungsten bulbs, rising steam wisps, and cheerful bunting",
+    "Flower market bursting with vibrant roses and marigolds, drifting pollen particles, and crisp morning shadows",
+    "Grand stone riverside boulevard at dusk with arched lanterns, gentle mist over water, and fireworks in the distance",
+)
+
+_DISTINCT_CAMERA_ANGLES: tuple[str, ...] = (
+    "Wide establishing low-angle hero shot",
+    "Dynamic medium two-shot",
+    "Expressive extreme close-up reaction shot",
+    "Playful Dutch-angle beat-drop shot",
+    "High-angle swirling crane orbit shot",
+    "Energetic side-tracking sprint shot",
+    "Hero three-quarter waist-up shot",
+    "Sweeping aerial pull-back reveal shot",
+)
+
+_DISTINCT_CAMERA_MOVES: tuple[str, ...] = (
+    "smooth rhythmic dolly push-in synced to beat",
+    "fast lateral tracking glide following the footwork",
+    "playful subtle arc orbit around lead dancers",
+    "upbeat crane pull-back revealing festive lights and particles",
+    "dynamic gentle tilt-up from stepping paws to grinning faces",
+    "breezy whip-pan transition sweep across colorful garlands",
+)
+
+_CINEMA_FINISH_LAYERS: tuple[str, ...] = (
+    "volumetric golden god-rays through soft atmospheric mist, fluttering marigold petals, cool teal shadows and warm golden filmic color grading",
+    "wet-stone specular reflections, drifting fireflies and glowing lanterns, soft directional rim shadows, crisp filmic contrast",
+    "multi-layer sparkling confetti and golden bokeh particles, gentle haze backlighting, rich vibrant ACES-style color grading",
+    "reflective water surface highlights, rising warm spark particles, soft diffused key shadow, balanced warm-vs-cool cinema grading",
+)
+
+
 _DISTINCT_CHOREO_ROTATION: tuple[str, ...] = (
     "playful call-and-response duet: hero hops back shrugging apologetically with paws out while co-star taps foot and waves paw cheekily, then both laugh and swap spots",
     "graceful mirror-image groove: co-star twirls in a smooth arc with fluttering festive ribbons while hero mirrors every arm wave in sync, ears bobbing on beat",
@@ -368,18 +411,12 @@ class CreativeDirectorAgent:
             if by_num:
                 provider_used = "gemini"
 
-        env_cycle = [
-            "Colorful sunlit festive street bazaar with marigold garlands and floating lanterns",
-            "Vibrant pastel rooftop terrace at golden hour with string lights and fluttering dupattas",
-            "Lively decorated village courtyard stage with swirling confetti and warm spotlights",
-            "Glowing twilight carnival promenade with warm bokeh bulbs and colorful kites",
-        ]
         scenes: list[StoryboardScene] = []
         for idx, sk in enumerate(skeletons):
             ai = by_num.get(sk["scene_number"], {})
             stype = SectionType(sk["section_type"])
             default_action = _derive_lyric_body_movement(sk["lyric_lines"], stype, analysis.bpm, scene_index=idx)
-            default_env = env_cycle[idx % len(env_cycle)]
+            default_env = _DISTINCT_ENVIRONMENTS[idx % len(_DISTINCT_ENVIRONMENTS)]
             default_vis = (
                 f"{characters.characters[0].name} and {characters.characters[-1].name} perform in a "
                 f"{default_env.lower()}, matching the {sk['section_type']} energy."
@@ -442,27 +479,16 @@ class ScenePromptAgent:
         style_hint = build_agent4_style_hint(f"3D cartoon dance celebration {project.visual_style}")
         style_cue = _sanitize_image_prompt_text(str(style_hint.get("style_cues") or ""))
 
-        cam_angles = [
-            "Wide establishing low-angle shot",
-            "Dynamic medium two-shot",
-            "Expressive close-up reaction shot",
-            "High-angle swirling orbit shot",
-            "Hero three-quarter waist-up shot",
-        ]
-        cam_moves = [
-            "smooth rhythmic dolly push-in synced to beat",
-            "energetic gentle pan following the dancers",
-            "playful subtle arc orbit around lead characters",
-            "upbeat crane pull-back revealing festive crowd and lights",
-        ]
-        lights_hi = "Vibrant golden-magenta festive rim lighting with sparkling bokeh highlights"
-        lights_mid = "Warm sunlit cinematic lighting with soft rim glow and crisp color separation"
-
         items: list[ScenePromptItem] = []
         for idx, sc in enumerate(storyboard.scenes):
-            angle = cam_angles[idx % len(cam_angles)]
-            move = cam_moves[idx % len(cam_moves)]
-            lighting = lights_hi if sc.energy >= 0.72 else lights_mid
+            angle = _DISTINCT_CAMERA_ANGLES[idx % len(_DISTINCT_CAMERA_ANGLES)]
+            move = _DISTINCT_CAMERA_MOVES[idx % len(_DISTINCT_CAMERA_MOVES)]
+            cinema_layer = _CINEMA_FINISH_LAYERS[idx % len(_CINEMA_FINISH_LAYERS)]
+            lighting = (
+                f"Vibrant golden-magenta festive rim lighting, {cinema_layer}"
+                if sc.energy >= 0.72
+                else f"Warm sunlit cinematic lighting with soft rim glow, {cinema_layer}"
+            )
 
             # Deterministic character identity lock reused in every relevant scene
             char_blocks: list[str] = []
