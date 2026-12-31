@@ -25,12 +25,42 @@ interface TemplateItem {
   score: number;
 }
 
+function distillQuery(text: string): string {
+  const stop = new Set([
+    "the","and","for","with","that","this","from","into","your","about","have","will",
+    "what","when","where","how","why","are","was","were","can","could","should","would",
+    "look","just","right","now","does","almost","every","instead","more","less","give",
+    "you","above","below","here","there","really","actually","wouldn","don","doesn",
+    "isn","aren","has","had","been","being","than","then","also","only","very","much",
+    "many","some","most","like","want","need","know","think","tell","show","its","our",
+    "their","they","them","who","which","while","after","before","because","between",
+    "one","two","three","four","five","six","seven","eight","part","style","modern",
+  ]);
+  const firstChunk = text.length > 100 ? text.split(/[\n?!।]/)[0] : text;
+  const words = (firstChunk.toLowerCase().match(/[a-z0-9]+/g) || []).filter(
+    (w) => w.length >= 3 && !/^\d+$/.test(w) && !stop.has(w)
+  );
+  const uniq = [...new Set(words)].slice(0, 5);
+  return uniq.length > 0 ? uniq.join(" ") : text.trim().slice(0, 48);
+}
+
+function guessCategory(text: string): string {
+  const low = text.toLowerCase();
+  if (/thumbnail|cover|poster|shorts|viral/.test(low)) return "youtube-thumbnail";
+  if (/fan|blade|engine|battery|science|physics|how|why|biology|space|tardigrade|diagram|explainer|fact|robot|electric|circuit/.test(low)) {
+    return "infographic-edu-visual";
+  }
+  return "comic-storyboard";
+}
+
 export function PromptStylePicker({
   defaultQuery = "",
   onApplyStyle,
 }: PromptStylePickerProps) {
-  const [query, setQuery] = useState(defaultQuery);
-  const [category, setCategory] = useState<string>("comic-storyboard");
+  const initialQuery = distillQuery(defaultQuery);
+  const initialCat = guessCategory(defaultQuery);
+  const [query, setQuery] = useState(initialQuery);
+  const [category, setCategory] = useState<string>(initialCat);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
@@ -42,7 +72,8 @@ export function PromptStylePicker({
 
   async function runSearch(nextCategory?: string, nextQuery?: string) {
     const activeCat = nextCategory ?? category;
-    const activeQuery = nextQuery ?? query;
+    const rawQuery = nextQuery ?? query;
+    const activeQuery = rawQuery.length > 80 ? distillQuery(rawQuery) : rawQuery;
     setLoading(true);
     setError("");
     try {
@@ -58,9 +89,13 @@ export function PromptStylePicker({
   }
 
   useEffect(() => {
-    runSearch("comic-storyboard", defaultQuery);
+    const cleanQ = distillQuery(defaultQuery);
+    const smartCat = guessCategory(defaultQuery);
+    setQuery(cleanQ);
+    setCategory(smartCat);
+    runSearch(smartCat, cleanQ);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [defaultQuery]);
 
   async function handleCopy(key: string, text: string) {
     try {

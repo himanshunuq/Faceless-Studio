@@ -168,7 +168,7 @@ export function StoryboardStudio({
       <BulkVideoGeneratorSection project={project} sceneCount={scenes.length} />
 
       <PromptStylePicker
-        defaultQuery={project.topic || project.title}
+        defaultQuery={project.title || project.topic}
         onApplyStyle={(cues) => {
           setVisualStyle((prev) => (prev.includes(cues) ? prev : `${prev}, ${cues}`));
           setStatusMessage("Applied curated style cues to Visual Style.");

@@ -85,9 +85,45 @@ _STOP_WORDS = frozenset(
         "the", "and", "for", "with", "that", "this", "from", "into", "your",
         "about", "have", "will", "what", "when", "where", "how", "why", "are",
         "was", "were", "can", "could", "should", "would", "make", "create",
-        "generate", "image", "prompt", "scene", "video",
+        "generate", "image", "prompt", "scene", "video", "look", "just", "right",
+        "now", "does", "almost", "every", "instead", "more", "less", "give",
+        "you", "above", "below", "here", "there", "really", "actually", "wouldn",
+        "don", "doesn", "isn", "aren", "has", "had", "been", "being", "than",
+        "then", "also", "only", "very", "much", "many", "some", "most", "like",
+        "want", "need", "know", "think", "tell", "show", "let", "its", "our",
+        "their", "they", "them", "who", "which", "while", "after", "before",
+        "because", "between", "through", "during", "under", "over", "again",
+        "once", "one", "two", "three", "four", "five", "six", "seven", "eight",
+        "part", "visual", "high", "quality", "family", "friendly",
     }
 )
+
+
+def extract_visual_search_context(text: str, max_terms: int = 6) -> str:
+    """Distill a long script/paragraph into 4-6 meaningful visual topic keywords."""
+    raw = re.sub(r"https?://\S+", " ", text or "")
+    raw = re.sub(r"[\[\]()#*_`~]", " ", raw)
+    # Use the first line/title sentence if text is a huge multi-paragraph script
+    first_chunk = re.split(r"[\n?!।]", raw.strip())[0] if len(raw) > 120 else raw
+    tokens = re.findall(r"[a-zA-Z0-9]+", first_chunk.lower())
+    picked: list[str] = []
+    seen: set[str] = set()
+    for t in tokens:
+        if (len(t) < 3 and t != "3d") or t.isdigit() or t in _STOP_WORDS or t in seen:
+            continue
+        seen.add(t)
+        picked.append(t)
+        if len(picked) >= max_terms:
+            break
+    if not picked and len(raw) > len(first_chunk):
+        for t in re.findall(r"[a-zA-Z0-9]+", raw.lower()):
+            if (len(t) < 3 and t != "3d") or t.isdigit() or t in _STOP_WORDS or t in seen:
+                continue
+            seen.add(t)
+            picked.append(t)
+            if len(picked) >= max_terms:
+                break
+    return " ".join(picked)
 
 
 @dataclass(frozen=True)
@@ -161,8 +197,8 @@ def infer_category(query: str, mode: str | None = None) -> str:
 
 
 def _tokenize_query(query: str) -> list[str]:
-    tokens = re.findall(r"[a-zA-Z0-9]+", (query or "").lower())
-    return [t for t in tokens if len(t) >= 3 and t not in _STOP_WORDS]
+    compact = extract_visual_search_context(query, max_terms=6)
+    return [t for t in compact.split() if len(t) >= 3 or t == "3d"]
 
 
 def recommend_prompts(
