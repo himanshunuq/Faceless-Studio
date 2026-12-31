@@ -30,6 +30,12 @@ from app.services.agents import (
     ScenePlanningAgent,
 )
 from app.services.agents.audio_script_agent import AudioScriptAgent
+from app.services.agents.image_prompt_skill import (
+    CHANNEL_BLOCKS,
+    build_character_sheet_prompt,
+    build_poster_prompt,
+    build_scene_image_prompt,
+)
 from app.services.agents.prompt_library_skill import (
     ATTRIBUTION_FOOTER,
     build_agent4_style_hint,
@@ -346,3 +352,45 @@ async def generate_project_audio_script(
         "project_title": project.title,
         **res.to_dict(),
     }
+
+
+@router.get("/image-prompt/channels")
+def list_image_prompt_channels() -> dict:
+    """Return locked Wick Production Edition channel blocks (Gyaankegolu & TunTunToli)."""
+    return {"channels": [b.to_dict() for b in CHANNEL_BLOCKS.values()]}
+
+
+@router.post("/image-prompt/build")
+def build_locked_image_prompt(payload: dict) -> dict:
+    """
+    Build a locked-formula poster, thumbnail, banner, profile, scene, or character
+    reference sheet prompt using Gyaankegolu/TunTunToli channel blocks.
+    """
+    surface = str(payload.get("surface") or "poster_9x16").strip()
+    channel = str(payload.get("channel") or "gyaankegolu").strip()
+    if surface == "character_sheet":
+        return build_character_sheet_prompt(
+            channel=channel,
+            character_description=str(payload.get("character_description") or ""),
+            background_color=str(payload.get("background_color") or ""),
+            multiple_characters=bool(payload.get("multiple_characters", channel == "tuntuntoli")),
+        )
+    if surface == "scene_9x16":
+        return build_scene_image_prompt(
+            channel=channel,
+            pose_and_expression=str(payload.get("pose_and_expression") or ""),
+            topic_object=str(payload.get("topic_object") or ""),
+            visual_effect=str(payload.get("visual_effect") or ""),
+            scene_action=str(payload.get("scene_action") or payload.get("poster_point") or ""),
+            costume_state=str(payload.get("costume_state") or ""),
+        )
+    return build_poster_prompt(
+        channel=channel,
+        surface=surface,  # type: ignore[arg-type]
+        pose_and_expression=str(payload.get("pose_and_expression") or ""),
+        topic_object=str(payload.get("topic_object") or ""),
+        visual_effect=str(payload.get("visual_effect") or ""),
+        poster_point=str(payload.get("poster_point") or ""),
+        allow_text=str(payload.get("allow_text") or ""),
+        extra_accessories=str(payload.get("extra_accessories") or ""),
+    )
