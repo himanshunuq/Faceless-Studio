@@ -22,8 +22,8 @@ projects/{project_name}/
 ## Milestone Status
 
 - **Milestone 1 (Implemented):** Backend foundation, Pydantic v2 schemas, project folder manager, FastAPI router (`/api/music-video`), `MusicAnalyzerAgent` (real duration, BPM, beats, energy curve, section segmentation, manual timing corrections), dedicated React page, and unit tests.
-- **Milestone 2 (Pending):** `CreativeDirectorAgent` (storyboard) & `CharacterDesignerAgent` (reference sheets & character manifest).
-- **Milestone 3 (Pending):** `ScenePromptAgent` & `AIVideoGeneratorAgent` replaceable provider adapters (retry, timeout, quota handling, real failure reporting).
+- **Milestone 2 (Implemented):** `CharacterDesignerAgent` (`characters/character_manifest.json` — original characters with locked clothing/colors/proportions), `CreativeDirectorAgent` (`storyboard/storyboard.json` — dynamic scene windows matched to real audio sections & verbatim lyrics), and `ScenePromptAgent` (`prompts/scene_prompts.json` — character-locked image & video prompts with negative prompts & style library cues).
+- **Milestone 3 (Pending):** `AIVideoGeneratorAgent` replaceable provider adapters (retry, timeout, quota handling, real failure reporting) & character reference image rendering.
 - **Milestone 4 (Pending):** `LyricsSyncAgent` (Whisper/alignment + karaoke subtitles) & `VideoEditorAgent` (FFmpeg H.264/AAC vertical + horizontal export).
 - **Milestone 5 (Pending):** `QualityControllerAgent` (corrupt/black frame checks via OpenCV/FFmpeg, lyric spelling audit, selective scene regeneration) & full dashboard controls.
 

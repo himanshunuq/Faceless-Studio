@@ -18,7 +18,14 @@ import json
 from pathlib import Path
 import re
 
-from app.music_video.schemas import MusicAnalysis, MusicProjectMeta, utc_now_iso
+from app.music_video.schemas import (
+    CharacterManifest,
+    MusicAnalysis,
+    MusicProjectMeta,
+    ScenePromptsPack,
+    Storyboard,
+    utc_now_iso,
+)
 
 REQUIRED_SUBDIRS: tuple[str, ...] = (
     "input",
@@ -116,6 +123,57 @@ def load_music_analysis(project_slug: str, root: Path | None = None) -> MusicAna
     if not path.is_file():
         return None
     return MusicAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def save_character_manifest(manifest: CharacterManifest, root: Path | None = None) -> Path:
+    pdir = ensure_project_structure(manifest.project_slug, root=root)
+    manifest.updated_at = utc_now_iso()
+    out = pdir / "characters" / "character_manifest.json"
+    out.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+    return out
+
+
+def load_character_manifest(project_slug: str, root: Path | None = None) -> CharacterManifest | None:
+    try:
+        pdir = get_project_dir(project_slug, root=root)
+    except ValueError:
+        return None
+    path = pdir / "characters" / "character_manifest.json"
+    return CharacterManifest.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def save_storyboard(storyboard: Storyboard, root: Path | None = None) -> Path:
+    pdir = ensure_project_structure(storyboard.project_slug, root=root)
+    storyboard.updated_at = utc_now_iso()
+    out = pdir / "storyboard" / "storyboard.json"
+    out.write_text(storyboard.model_dump_json(indent=2), encoding="utf-8")
+    return out
+
+
+def load_storyboard(project_slug: str, root: Path | None = None) -> Storyboard | None:
+    try:
+        pdir = get_project_dir(project_slug, root=root)
+    except ValueError:
+        return None
+    path = pdir / "storyboard" / "storyboard.json"
+    return Storyboard.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def save_scene_prompts(pack: ScenePromptsPack, root: Path | None = None) -> Path:
+    pdir = ensure_project_structure(pack.project_slug, root=root)
+    pack.updated_at = utc_now_iso()
+    out = pdir / "prompts" / "scene_prompts.json"
+    out.write_text(pack.model_dump_json(indent=2), encoding="utf-8")
+    return out
+
+
+def load_scene_prompts(project_slug: str, root: Path | None = None) -> ScenePromptsPack | None:
+    try:
+        pdir = get_project_dir(project_slug, root=root)
+    except ValueError:
+        return None
+    path = pdir / "prompts" / "scene_prompts.json"
+    return ScenePromptsPack.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
 def describe_project_outputs(project_slug: str, root: Path | None = None) -> dict[str, bool]:

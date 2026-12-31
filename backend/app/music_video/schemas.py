@@ -123,22 +123,93 @@ class SectionsUpdateRequest(BaseModel):
     sections: list[SectionCorrectionItem] = Field(..., min_length=1)
 
 
-# Planned Milestone 2–5 contracts (defined cleanly now for forward compatibility)
-class PlannedCharacterRef(BaseModel):
+# Milestone 2 models (CharacterDesignerAgent, CreativeDirectorAgent, ScenePromptAgent)
+class CharacterDesign(BaseModel):
     character_id: str
     name: str
     role: str
-    description: str
+    visual_appearance: str
+    facial_features: str
+    body_proportions: str
     clothing_lock: str
     colors_lock: str
-    reference_image_path: str = ""
+    personality_energy: str = ""
+    reference_image_prompt: str = ""
+    reference_image_path: str = ""  # Empty until Milestone 3 image adapter renders it
 
 
-class PlannedSceneItem(BaseModel):
+class CharacterManifest(BaseModel):
+    """Saved as projects/{project_name}/characters/character_manifest.json."""
+
+    project_slug: str
+    song_name: str
+    visual_style: str
+    original_characters_only: bool = True
+    characters: list[CharacterDesign] = Field(default_factory=list)
+    provider_used: str = ""
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class StoryboardScene(BaseModel):
     scene_id: str
+    scene_number: int
+    section_id: str
+    section_label: str
+    section_type: SectionType
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+    energy: float = 0.5
+    mood: str = ""
+    visual_description: str
+    dance_or_action: str = ""
+    environment: str = ""
+    lyric_lines: list[str] = Field(default_factory=list)
+    character_ids: list[str] = Field(default_factory=list)
+
+
+class Storyboard(BaseModel):
+    """Saved as projects/{project_name}/storyboard/storyboard.json."""
+
+    project_slug: str
+    song_name: str
+    language: str
+    total_duration_seconds: float
+    bpm: float
+    mood_summary: str
+    visual_story_arc: str
+    scenes: list[StoryboardScene] = Field(default_factory=list)
+    provider_used: str = ""
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class ScenePromptItem(BaseModel):
+    scene_id: str
+    scene_number: int
     section_id: str
     start_seconds: float
     end_seconds: float
-    visual_description: str
-    lyric_lines: list[str] = Field(default_factory=list)
+    duration_seconds: float
     character_ids: list[str] = Field(default_factory=list)
+    camera_angle: str
+    camera_movement: str
+    lighting: str
+    environment: str
+    dance_action: str
+    image_prompt: str
+    video_prompt: str
+    negative_prompt: str
+    style_cue_used: str = ""
+
+
+class ScenePromptsPack(BaseModel):
+    """Saved as projects/{project_name}/prompts/scene_prompts.json."""
+
+    project_slug: str
+    song_name: str
+    visual_style: str
+    primary_format: AspectFormat
+    secondary_format: AspectFormat
+    prompts: list[ScenePromptItem] = Field(default_factory=list)
+    provider_used: str = ""
+    updated_at: str = Field(default_factory=utc_now_iso)

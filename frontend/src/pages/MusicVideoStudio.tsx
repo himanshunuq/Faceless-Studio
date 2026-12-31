@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Loader2, Music, Plus, Save, Upload } from "lucide-react";
+import { CheckCircle2, Clock, Copy, Loader2, Music, Plus, Save, Sparkles, Upload } from "lucide-react";
 
 interface MusicSection {
   section_id: string;
@@ -74,6 +74,10 @@ export function MusicVideoStudio() {
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [m2Chars, setM2Chars] = useState<{ characters: any[]; provider_used?: string } | null>(null);
+  const [m2Storyboard, setM2Storyboard] = useState<{ mood_summary?: string; visual_story_arc?: string; scenes: any[]; provider_used?: string } | null>(null);
+  const [m2Prompts, setM2Prompts] = useState<{ prompts: any[]; provider_used?: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string>("");
 
   const loadProjects = useCallback(async () => {
     const res = await fetch("/api/music-video/projects");
@@ -95,6 +99,13 @@ export function MusicVideoStudio() {
     setOutputs(data.outputs || {});
     setLyricsDraft(data.project?.lyrics_raw || "");
     setEditableSections(data.analysis?.sections || []);
+    const m2Res = await fetch(`/api/music-video/projects/${slug}/milestone2`);
+    if (m2Res.ok) {
+      const m2 = await m2Res.json();
+      setM2Chars(m2.characters || null);
+      setM2Storyboard(m2.storyboard || null);
+      setM2Prompts(m2.prompts || null);
+    }
   }, []);
 
   useEffect(() => {
@@ -213,6 +224,48 @@ export function MusicVideoStudio() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleGenerateMilestone2() {
+    if (!activeSlug) return;
+    setBusy(true);
+    setErrorMsg("");
+    setStatusMsg("Running CharacterDesignerAgent -> CreativeDirectorAgent -> ScenePromptAgent...");
+    try {
+      const res = await fetch(`/api/music-video/projects/${activeSlug}/generate-milestone2`, {
+        method: "POST",
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setActiveProject(data.project);
+      setM2Chars(data.characters || null);
+      setM2Storyboard(data.storyboard || null);
+      setM2Prompts(data.prompts || null);
+      setOutputs(data.outputs || {});
+      setStatusMsg(
+        `Milestone 2 ready: ${data.characters?.characters?.length || 0} original characters, ` +
+        `${data.storyboard?.scenes?.length || 0} beat-synced scenes & prompts!`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Milestone 2 generation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(""), 2000);
   }
 
   return (
@@ -548,6 +601,101 @@ export function MusicVideoStudio() {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* Milestone 2: Characters, Storyboard & Scene Prompts */}
+          {analysis && (
+            <div className="space-y-4 rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#2C351B]">
+                    4. Milestone 2 — Characters, Storyboard &amp; Scene Prompts
+                  </h3>
+                  <p className="text-xs text-[#66734B]">
+                    Original characters locked across every scene • Dynamic scene count matched to {analysis.duration_seconds.toFixed(1)}s MP3
+                  </p>
+                </div>
+                <button
+                  onClick={handleGenerateMilestone2}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#6B8E23] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5A781D] disabled:opacity-50"
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {m2Storyboard ? "Regenerate Milestone 2" : "Generate Characters, Storyboard & Prompts"}
+                </button>
+              </div>
+
+              {m2Chars?.characters?.length ? (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-[#2C351B]">
+                    Original Character Designs ({m2Chars.characters.length})
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {m2Chars.characters.map((c: any) => (
+                      <div key={c.character_id} className="space-y-1.5 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#2C351B]">{c.name} — {c.role}</span>
+                          <button
+                            onClick={() => copyText(`char-${c.character_id}`, c.reference_image_prompt)}
+                            className="inline-flex items-center gap-1 rounded border border-[#C6D4A7] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3B4E1C]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            {copiedKey === `char-${c.character_id}` ? "Copied!" : "Copy Ref Prompt"}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-[#586342]">{c.visual_appearance}</p>
+                        <p className="text-[11px] text-[#4A5E27]"><span className="font-semibold">Outfit Lock:</span> {c.clothing_lock}</p>
+                        <p className="text-[11px] text-[#4A5E27]"><span className="font-semibold">Colors:</span> {c.colors_lock}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {m2Storyboard?.scenes?.length ? (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-[#2C351B]">
+                    Storyboard &amp; Prompts ({m2Storyboard.scenes.length} dynamic scenes • {m2Storyboard.mood_summary})
+                  </div>
+                  <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                    {m2Storyboard.scenes.map((sc: any, idx: number) => {
+                      const pr = m2Prompts?.prompts?.[idx];
+                      return (
+                        <div key={sc.scene_id} className="space-y-1.5 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-[#2C351B]">
+                              Scene #{sc.scene_number} ({sc.section_label}) • {sc.start_seconds.toFixed(1)}s–{sc.end_seconds.toFixed(1)}s ({sc.duration_seconds.toFixed(1)}s)
+                            </span>
+                            {pr && (
+                              <div className="flex gap-1.5">
+                                <button
+                                  onClick={() => copyText(`img-${sc.scene_id}`, pr.image_prompt)}
+                                  className="rounded border border-[#C6D4A7] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3B4E1C]"
+                                >
+                                  {copiedKey === `img-${sc.scene_id}` ? "Copied!" : "Copy Image Prompt"}
+                                </button>
+                                <button
+                                  onClick={() => copyText(`vid-${sc.scene_id}`, pr.video_prompt)}
+                                  className="rounded border border-[#C6D4A7] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#3B4E1C]"
+                                >
+                                  {copiedKey === `vid-${sc.scene_id}` ? "Copied!" : "Copy Video Prompt"}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#586342]">{sc.visual_description}</p>
+                          {sc.lyric_lines?.length > 0 && (
+                            <p className="rounded bg-[#FEF9C3] px-2 py-1 text-[11px] text-[#5C4800]">
+                              ♪ {sc.lyric_lines.join(" / ")}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
 
