@@ -78,6 +78,13 @@ export function MusicVideoStudio() {
   const [m2Storyboard, setM2Storyboard] = useState<{ mood_summary?: string; visual_story_arc?: string; scenes: any[]; provider_used?: string } | null>(null);
   const [m2Prompts, setM2Prompts] = useState<{ prompts: any[]; provider_used?: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>("");
+  const [highlight, setHighlight] = useState<any | null>(null);
+  const [hlStart, setHlStart] = useState<number>(0);
+  const [hlEnd, setHlEnd] = useState<number>(60);
+  const [geminiUrl, setGeminiUrl] = useState<string>("https://gemini.google.com/app/b809583424f40c34");
+  const [geminiRatio, setGeminiRatio] = useState<string>("9:16");
+  const [clipJobs, setClipJobs] = useState<any[]>([]);
+  const [clipBusyNum, setClipBusyNum] = useState<number | null>(null);
 
   const loadProjects = useCallback(async () => {
     const res = await fetch("/api/music-video/projects");
@@ -105,6 +112,20 @@ export function MusicVideoStudio() {
       setM2Chars(m2.characters || null);
       setM2Storyboard(m2.storyboard || null);
       setM2Prompts(m2.prompts || null);
+    }
+    const hlRes = await fetch(`/api/music-video/projects/${slug}/highlight`);
+    if (hlRes.ok) {
+      const hld = await hlRes.json();
+      setHighlight(hld.highlight || null);
+      if (hld.highlight) {
+        setHlStart(hld.highlight.approved_start_seconds ?? hld.highlight.recommended?.start_seconds ?? 0);
+        setHlEnd(hld.highlight.approved_end_seconds ?? hld.highlight.recommended?.end_seconds ?? 60);
+      }
+    }
+    const clRes = await fetch(`/api/music-video/projects/${slug}/clips`);
+    if (clRes.ok) {
+      const cld = await clRes.json();
+      setClipJobs(cld.clips || []);
     }
   }, []);
 
@@ -266,6 +287,78 @@ export function MusicVideoStudio() {
     }
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(""), 2000);
+  }
+
+  async function handleSuggestHighlight() {
+    if (!activeSlug) return;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch(`/api/music-video/projects/${activeSlug}/highlight/suggest`, { method: "POST" });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setHighlight(data.highlight);
+      if (data.highlight?.recommended) {
+        setHlStart(data.highlight.recommended.start_seconds);
+        setHlEnd(data.highlight.recommended.end_seconds);
+      }
+      setStatusMsg("Auto-picked best ≤60s highlight! Review & click Approve to cut audio and unlock Gemini video generation.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to suggest highlight");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApproveHighlight() {
+    if (!activeSlug) return;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch(`/api/music-video/projects/${activeSlug}/highlight/approve`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start_seconds: Number(hlStart), end_seconds: Number(hlEnd) }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setHighlight(data.highlight);
+      setClipJobs(data.clips || []);
+      setStatusMsg(
+        `Approved ${data.highlight.approved_start_seconds}s–${data.highlight.approved_end_seconds}s ` +
+        `(${data.highlight.approved_scene_numbers.length} scenes) & cut ${data.highlight.trimmed_audio_file}!`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to approve highlight");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGenerateClip(sceneNumber: number) {
+    if (!activeSlug) return;
+    setClipBusyNum(sceneNumber);
+    setErrorMsg("");
+    setStatusMsg(`Generating Scene #${sceneNumber} via Gemini Web (${geminiRatio})...`);
+    try {
+      const res = await fetch(`/api/music-video/projects/${activeSlug}/generate-clip/${sceneNumber}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_url: geminiUrl, aspect_ratio: geminiRatio, timeout_seconds: 240 }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setClipJobs(data.clips || []);
+      if (data.clip?.status === "completed") {
+        setStatusMsg(`Scene #${sceneNumber} generated & saved to ${data.clip.output_file}!`);
+      } else {
+        setErrorMsg(`Scene #${sceneNumber} failed: ${data.clip?.error_message || "Unknown error"}`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gemini video generation failed");
+    } finally {
+      setClipBusyNum(null);
+    }
   }
 
   return (
@@ -698,6 +791,172 @@ export function MusicVideoStudio() {
               ) : null}
             </div>
           )}
+
+          {/* Step 5 & 6: Best 60s Highlight Approval + Gemini Video Generation */}
+          {m2Storyboard?.scenes?.length ? (
+            <div className="space-y-4 rounded-2xl border border-[#DCE5C8] bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#2C351B]">
+                    5. Best ≤60s Highlight Approval &amp; 6. Gemini Video Clips
+                  </h3>
+                  <p className="text-xs text-[#66734B]">
+                    Auto-selects the most popular/high-energy ≤60s part of the full song • Video generation unlocks after you approve
+                  </p>
+                </div>
+                <button
+                  onClick={handleSuggestHighlight}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAB308] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#CA8A04] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {highlight ? "Re-Pick Best 60s" : "Auto-Pick Best 60s Highlight"}
+                </button>
+              </div>
+
+              {highlight && (
+                <div className="space-y-3 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3.5">
+                  {highlight.recommended && (
+                    <div className="text-xs text-[#2C351B]">
+                      <span className="font-bold">Recommended:</span>{" "}
+                      {highlight.recommended.start_seconds}s – {highlight.recommended.end_seconds}s ({highlight.recommended.duration_seconds}s) •{" "}
+                      <span className="text-[#4A5E27]">{highlight.recommended.reason}</span>
+                    </div>
+                  )}
+
+                  {highlight.alternatives?.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {[highlight.recommended, ...highlight.alternatives].filter(Boolean).map((cand: any) => (
+                        <button
+                          key={cand.candidate_id}
+                          onClick={() => {
+                            setHlStart(cand.start_seconds);
+                            setHlEnd(cand.end_seconds);
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                            hlStart === cand.start_seconds && hlEnd === cand.end_seconds
+                              ? "border-[#6B8E23] bg-[#DCE9C4] text-[#2C351B]"
+                              : "border-[#DCE5C8] bg-white text-[#586342]"
+                          }`}
+                        >
+                          {cand.start_seconds}s–{cand.end_seconds}s ({cand.duration_seconds}s · {Math.round(cand.avg_energy * 100)}%)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-[11px] text-[#586342]">
+                      Start (s)
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={hlStart}
+                        onChange={(e) => setHlStart(Number(e.target.value))}
+                        className="mt-1 block w-24 rounded-lg border border-[#DCE5C8] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </label>
+                    <label className="text-[11px] text-[#586342]">
+                      End (s)
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={hlEnd}
+                        onChange={(e) => setHlEnd(Number(e.target.value))}
+                        className="mt-1 block w-24 rounded-lg border border-[#DCE5C8] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </label>
+                    <button
+                      onClick={handleApproveHighlight}
+                      disabled={busy}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#6B8E23] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5A781D] disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {highlight.approved ? "Update Approved Highlight" : "Approve ≤60s Highlight & Cut Audio"}
+                    </button>
+                    <span className="text-[11px] font-semibold text-[#3B4E1C]">
+                      Selected: {(hlEnd - hlStart).toFixed(1)}s {highlight.approved ? "✓ Approved" : "(Pending Approval)"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Gemini Video Generation Panel (unlocked after approval) */}
+              {highlight?.approved && (
+                <div className="space-y-3 border-t border-[#EBF0DF] pt-3">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      value={geminiUrl}
+                      onChange={(e) => setGeminiUrl(e.target.value)}
+                      placeholder="https://gemini.google.com/app/..."
+                      className="flex-1 rounded-xl border border-[#DCE5C8] bg-[#FAFBF7] px-3 py-1.5 text-xs text-[#2C351B]"
+                    />
+                    <select
+                      value={geminiRatio}
+                      onChange={(e) => setGeminiRatio(e.target.value)}
+                      className="rounded-xl border border-[#DCE5C8] bg-[#FAFBF7] px-3 py-1.5 text-xs text-[#2C351B]"
+                    >
+                      <option value="9:16">Portrait (9:16)</option>
+                      <option value="16:9">Landscape (16:9)</option>
+                    </select>
+                  </div>
+
+                  <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                    {clipJobs.map((cj: any) => {
+                      const pr = m2Prompts?.prompts?.find((p: any) => p.scene_number === cj.scene_number);
+                      const isRunning = clipBusyNum === cj.scene_number || cj.status === "running";
+                      return (
+                        <div key={cj.scene_number} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-[#2C351B]">
+                              Scene #{cj.scene_number} •{" "}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  cj.status === "completed"
+                                    ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                                    : cj.status === "failed"
+                                    ? "bg-rose-100 text-rose-700"
+                                    : isRunning
+                                    ? "bg-[#FEF9C3] text-[#5C4800]"
+                                    : "bg-white text-[#66734B]"
+                                }`}
+                              >
+                                {cj.status}
+                              </span>
+                            </div>
+                            {cj.error_message && (
+                              <p className="mt-0.5 text-[11px] text-rose-600">{cj.error_message}</p>
+                            )}
+                            {cj.output_file && (
+                              <p className="mt-0.5 font-mono text-[10px] text-[#3B4E1C]">{cj.output_file}</p>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 gap-1.5">
+                            {pr && (
+                              <button
+                                onClick={() => copyText(`gem-${cj.scene_number}`, pr.video_prompt)}
+                                className="rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3B4E1C]"
+                              >
+                                {copiedKey === `gem-${cj.scene_number}` ? "Copied!" : "Copy Prompt"}
+                              </button>
+                            )}
+                            <button
+                              disabled={isRunning || clipBusyNum !== null}
+                              onClick={() => handleGenerateClip(cj.scene_number)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#6B8E23] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#5A781D] disabled:opacity-50"
+                            >
+                              {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              {cj.status === "failed" ? "Retry" : cj.status === "completed" ? "Regenerate" : "Generate Clip"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {/* Output Artifacts Checklist */}
           <div className="rounded-2xl border border-[#DCE5C8] bg-white p-4 shadow-sm">

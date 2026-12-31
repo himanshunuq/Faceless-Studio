@@ -20,6 +20,8 @@ import re
 
 from app.music_video.schemas import (
     CharacterManifest,
+    ClipJobStatus,
+    HighlightPlan,
     MusicAnalysis,
     MusicProjectMeta,
     ScenePromptsPack,
@@ -174,6 +176,48 @@ def load_scene_prompts(project_slug: str, root: Path | None = None) -> SceneProm
         return None
     path = pdir / "prompts" / "scene_prompts.json"
     return ScenePromptsPack.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def save_highlight_plan(plan: HighlightPlan, root: Path | None = None) -> Path:
+    pdir = ensure_project_structure(plan.project_slug, root=root)
+    plan.updated_at = utc_now_iso()
+    out = pdir / "storyboard" / "highlight_plan.json"
+    out.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    return out
+
+
+def load_highlight_plan(project_slug: str, root: Path | None = None) -> HighlightPlan | None:
+    try:
+        pdir = get_project_dir(project_slug, root=root)
+    except ValueError:
+        return None
+    path = pdir / "storyboard" / "highlight_plan.json"
+    return HighlightPlan.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def save_clip_jobs(project_slug: str, jobs: list[ClipJobStatus], root: Path | None = None) -> Path:
+    pdir = ensure_project_structure(project_slug, root=root)
+    out = pdir / "reports" / "clip_jobs.json"
+    out.write_text(
+        json.dumps([j.model_dump() for j in jobs], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return out
+
+
+def load_clip_jobs(project_slug: str, root: Path | None = None) -> list[ClipJobStatus]:
+    try:
+        pdir = get_project_dir(project_slug, root=root)
+    except ValueError:
+        return []
+    path = pdir / "reports" / "clip_jobs.json"
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return [ClipJobStatus.model_validate(item) for item in raw]
+    except Exception:
+        return []
 
 
 def describe_project_outputs(project_slug: str, root: Path | None = None) -> dict[str, bool]:

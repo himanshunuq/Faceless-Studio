@@ -213,3 +213,59 @@ class ScenePromptsPack(BaseModel):
     prompts: list[ScenePromptItem] = Field(default_factory=list)
     provider_used: str = ""
     updated_at: str = Field(default_factory=utc_now_iso)
+
+
+# Milestone 3 models (Best-60s Highlight Approval + Gemini Video Clip Adapter)
+class HighlightCandidate(BaseModel):
+    candidate_id: str
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+    score: float
+    avg_energy: float
+    chorus_ratio: float
+    scene_numbers: list[int] = Field(default_factory=list)
+    lyric_lines: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
+class HighlightPlan(BaseModel):
+    """Saved as projects/{project_name}/storyboard/highlight_plan.json."""
+
+    project_slug: str
+    song_duration_seconds: float
+    max_highlight_seconds: float = 60.0
+    recommended: HighlightCandidate | None = None
+    alternatives: list[HighlightCandidate] = Field(default_factory=list)
+    approved: bool = False
+    approved_start_seconds: float = 0.0
+    approved_end_seconds: float = 0.0
+    approved_scene_numbers: list[int] = Field(default_factory=list)
+    approved_lyrics: list[str] = Field(default_factory=list)
+    trimmed_audio_file: str = ""
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class HighlightApproveRequest(BaseModel):
+    start_seconds: float = Field(..., ge=0.0)
+    end_seconds: float = Field(..., gt=0.0)
+    approved_lyrics: list[str] | None = None
+
+
+class ClipJobStatus(BaseModel):
+    scene_number: int
+    scene_id: str
+    status: Literal["pending", "running", "completed", "failed"] = "pending"
+    provider: str = "gemini_web"
+    gemini_url: str = "https://gemini.google.com/app/b809583424f40c34"
+    output_file: str = ""
+    file_size_bytes: int = 0
+    error_message: str = ""
+    attempts: int = 0
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class GenerateClipRequest(BaseModel):
+    gemini_url: str = "https://gemini.google.com/app/b809583424f40c34"
+    aspect_ratio: str = "9:16"
+    timeout_seconds: int = 240
