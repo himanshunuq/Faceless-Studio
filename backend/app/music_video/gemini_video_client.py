@@ -189,11 +189,24 @@ class GeminiVideoClient:
                     body_low = (await page.evaluate("() => (document.body.innerText || '').toLowerCase()"))[-1500:]
                 except Exception:
                     pass
-                if any(tok in body_low for tok in ("quota", "limit reached", "couldn't create", "can't generate video")):
+                if any(
+                    tok in body_low
+                    for tok in (
+                        "quota",
+                        "limit reached",
+                        "couldn't create",
+                        "can't generate video",
+                        "third-party content providers",
+                        "interests of third-party",
+                    )
+                ):
                     return GeminiVideoResult(
                         status="failed",
                         gemini_url=target_url,
-                        error_message="Gemini reported quota/limit or refused to generate this video clip.",
+                        error_message=(
+                            "Gemini refused due to third-party content/IP filter or quota limit. "
+                            "Regenerate with original IP-safe animal characters and retry."
+                        ),
                     )
                 cur_srcs = await self._list_video_srcs(page)
                 added = [s for s in cur_srcs if s not in before_srcs]

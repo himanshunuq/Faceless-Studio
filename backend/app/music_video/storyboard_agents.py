@@ -80,6 +80,23 @@ def _derive_lyric_body_movement(
     return f"bouncy rhythmic animal walk, expressive ear tilts, playful paw gestures matched to {bpm:.0f} BPM"
 
 
+_IP_SAFE_STYLE_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    (r"\bpixar[- ]?(?:inspired|style)?\b", "stylized 3D animated"),
+    (r"\bdisney[- ]?(?:inspired|style)?\b", "vibrant 3D animated"),
+    (r"\bdreamworks[- ]?(?:inspired|style)?\b", "cinematic 3D animated"),
+    (r"\bghibli[- ]?(?:inspired|style)?\b", "hand-crafted animated"),
+    (r"\b(?:zootopia|illumination|marvel|nickelodeon|cartoon network)\b", "original animated"),
+)
+
+
+def _make_ip_safe(text: str) -> str:
+    """Remove studio/franchise words that trigger Gemini third-party content filters."""
+    out = _sanitize_image_prompt_text(text)
+    for pat, repl in _IP_SAFE_STYLE_REPLACEMENTS:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", out).strip()
+
+
 def _clean_text_field(val: object) -> str:
     """Flatten dicts/lists returned by Gemini cleanly so Python braces never leak into prompts."""
     if isinstance(val, dict):
@@ -110,41 +127,41 @@ def _distribute_lyrics_to_sections(
 
 
 def _fallback_characters(project: MusicProjectMeta) -> list[CharacterDesign]:
-    style = project.visual_style
+    style = _make_ip_safe(project.visual_style)
     return [
         CharacterDesign(
             character_id="lead_hero",
-            name="Golu Fox",
-            role="Lead male anthropomorphic animal dancer & playful singer",
-            visual_appearance="Original cute anthropomorphic 3D cartoon orange-gold fox walking upright, fluffy white-tipped tail, perked expressive ears, big sparkling brown eyes, charming grin (NO human)",
-            facial_features="Warm expressive brown eyes, twitching playful fox ears, cute black button nose, charismatic smirk",
-            body_proportions="Stylized 3D animated bipedal animal proportions, agile dancer build, fluffy tail for expressive movement",
-            clothing_lock="Teal embroidered sleeveless festive jacket over crisp white tee, dark indigo jogger pants, bright yellow high-top sneakers",
-            colors_lock="warm orange-gold fur, teal #0F766E, crisp white, dark indigo, bright yellow accents",
-            personality_energy="Charming, upbeat, goofy-romantic animal dance energy",
+            name="Golu Pup",
+            role="Lead male anthropomorphic animal dancer",
+            visual_appearance="Original cute anthropomorphic 3D cartoon golden-brown puppy walking upright, floppy ears, curly wagging tail, big expressive brown eyes, cheerful grin (NO human)",
+            facial_features="Warm expressive brown eyes, bouncy floppy ears, cute dark button nose, joyful smile",
+            body_proportions="Stylized 3D animated bipedal animal proportions, agile dancer build, wagging tail for expressive movement",
+            clothing_lock="Teal embroidered sleeveless festive vest over crisp white tee, indigo jogger pants, bright yellow high-top sneakers",
+            colors_lock="warm golden-brown fur, teal #0F766E, crisp white, indigo, bright yellow accents",
+            personality_energy="Charming, upbeat, playful goofy dance energy",
             reference_image_prompt=(
                 f"{style}, character reference sheet showing front view, side profile, and 3 animal dance expressions "
                 "(laughing, apologetic oops-sorry pose with paws together, winking) on clean neutral studio background. "
-                "Original anthropomorphic 3D cartoon orange-gold fox (NOT human), fluffy white-tipped tail, "
-                "teal embroidered sleeveless festive jacket, white tee, dark indigo joggers, yellow sneakers. "
+                "Original anthropomorphic 3D cartoon golden-brown puppy (NOT human), floppy ears, curly tail, "
+                "teal embroidered sleeveless festive vest, white tee, indigo joggers, yellow sneakers. "
                 f"{_BASE_NEGATIVE_PROMPT}"
             ),
             reference_image_path="",
         ),
         CharacterDesign(
             character_id="lead_heroine",
-            name="Chinki Cat",
+            name="Chinki Squirrel",
             role="Lead female anthropomorphic animal dancer & playful co-star",
-            visual_appearance="Original cute anthropomorphic 3D cartoon cream-white Persian cat walking upright, fluffy curved tail, tiny marigold flower near left ear, big sparkling green-gold eyes (NO human)",
-            facial_features="Sparkling expressive eyes, dainty whiskers, cheeky teasing smile, cute pink nose, expressive perked ears",
-            body_proportions="Stylized 3D animated bipedal animal proportions, graceful energetic dancer posture, expressive tail",
-            clothing_lock="Vibrant coral-pink Indo-western festive crop top with gold trim, flowy royal-blue pleated skirt, white mini juttis, tiny gold hoop ear-cuff",
-            colors_lock="cream-white fur, coral-pink #EC4899, royal blue #1D4ED8, warm gold accents",
+            visual_appearance="Original cute anthropomorphic 3D cartoon cheerful brown-and-cream squirrel walking upright, big fluffy striped tail, tiny marigold flower near ear, sparkling dark eyes (NO human)",
+            facial_features="Sparkling expressive eyes, rosy cheeks, cheeky teasing smile, cute tiny nose, lively perked ears",
+            body_proportions="Stylized 3D animated bipedal animal proportions, graceful energetic dancer posture, big expressive fluffy tail",
+            clothing_lock="Vibrant coral-pink Indo-western festive top with gold trim, flowy royal-blue pleated skirt, white mini juttis, tiny gold hoop ear-cuff",
+            colors_lock="warm brown-and-cream fur, coral-pink #EC4899, royal blue #1D4ED8, warm gold accents",
             personality_energy="Confident, witty, teasing smile, graceful tail-swishing dance moves",
             reference_image_prompt=(
                 f"{style}, character reference sheet showing front view, side profile, and 3 animal dance expressions "
                 "(playful tease, laughing, cheeky paw-wave) on clean neutral studio background. "
-                "Original anthropomorphic 3D cartoon cream-white cat (NOT human), fluffy tail, marigold flower by ear, "
+                "Original anthropomorphic 3D cartoon squirrel (NOT human), big fluffy tail, marigold flower by ear, "
                 "coral-pink Indo-western top with gold trim, royal-blue pleated skirt, gold hoop. "
                 f"{_BASE_NEGATIVE_PROMPT}"
             ),
@@ -175,7 +192,9 @@ class CharacterDesignerAgent:
             f"Lyrics Snippet:\n{(project.lyrics_raw or '')[:800]}\n\n"
             "STRICT RULES:\n"
             "- ANIMALS ONLY — strictly NO human characters!\n"
-            "- Original characters ONLY (no copyrighted names like Tom/Jerry/Mickey/Doraemon/Zootopia, no logos).\n"
+            "- 100% ORIGINAL & IP-SAFE: NEVER pair a fox + bunny (triggers Zootopia filter), cat + mouse (Tom & Jerry), or any famous movie/studio duo!\n"
+            "- Prefer safe original duos like: golden puppy + cheerful squirrel, colorful peacock + baby deer, red panda + otter, or baby elephant + parrot.\n"
+            "- NEVER use studio names (Disney, Pixar, DreamWorks, Ghibli, Zootopia) or copyrighted names.\n"
             "- Lock fixed fur colors, ears/tail, clothing, and body proportions so every scene matches.\n"
             "Return strict JSON with key 'characters' (array of 2 objects), each having: "
             "character_id, name, role, visual_appearance, facial_features, body_proportions, "
@@ -446,15 +465,17 @@ class ScenePromptAgent:
                     f"{c.name} ({c.visual_appearance}; outfit: {c.clothing_lock}; palette: {c.colors_lock})"
                 )
             char_str = " | ".join(char_blocks)
-            clean_vis = _sanitize_image_prompt_text(sc.visual_description)
-            clean_env = _sanitize_image_prompt_text(sc.environment)
-            clean_action = _sanitize_image_prompt_text(sc.dance_or_action)
+            clean_vis = _make_ip_safe(sc.visual_description)
+            clean_env = _make_ip_safe(sc.environment)
+            clean_action = _make_ip_safe(sc.dance_or_action)
+            char_str = _make_ip_safe(char_str)
 
             fmt_tag = "vertical 9:16" if project.primary_format.value == "1080x1920" else "horizontal 16:9"
+            safe_style = _make_ip_safe(project.visual_style)
             style_header = (
-                project.visual_style
-                if fmt_tag.split()[0] in project.visual_style.lower()
-                else f"{project.visual_style}, {fmt_tag}"
+                safe_style
+                if fmt_tag.split()[0] in safe_style.lower()
+                else f"{safe_style}, {fmt_tag}"
             )
             cue_part = f" Visual mood & lighting: {style_cue}." if style_cue else ""
 
