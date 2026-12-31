@@ -42,6 +42,15 @@ _BASE_NEGATIVE_PROMPT = (
 )
 
 
+def _clean_text_field(val: object) -> str:
+    """Flatten dicts/lists returned by Gemini cleanly so Python braces never leak into prompts."""
+    if isinstance(val, dict):
+        return ", ".join(f"{k} {v}" for k, v in val.items() if str(v).strip())
+    if isinstance(val, list):
+        return ", ".join(_clean_text_field(x) for x in val if _clean_text_field(x))
+    return str(val or "").strip()
+
+
 def _split_lyrics_lines(lyrics_raw: str) -> list[str]:
     return [ln.strip() for ln in (lyrics_raw or "").splitlines() if ln.strip()]
 
@@ -141,11 +150,11 @@ class CharacterDesignerAgent:
                     continue
                 cid = re.sub(r"[^a-z0-9_]+", "_", str(item.get("character_id") or f"char_{idx}").lower()).strip("_") or f"char_{idx}"
                 name = _sanitize_image_prompt_text(str(item.get("name") or f"Character {idx}"))
-                app_txt = _sanitize_image_prompt_text(str(item.get("visual_appearance") or ""))
-                face_txt = _sanitize_image_prompt_text(str(item.get("facial_features") or ""))
-                prop_txt = _sanitize_image_prompt_text(str(item.get("body_proportions") or ""))
-                cloth_txt = _sanitize_image_prompt_text(str(item.get("clothing_lock") or ""))
-                color_txt = _sanitize_image_prompt_text(str(item.get("colors_lock") or ""))
+                app_txt = _sanitize_image_prompt_text(_clean_text_field(item.get("visual_appearance")))
+                face_txt = _sanitize_image_prompt_text(_clean_text_field(item.get("facial_features")))
+                prop_txt = _sanitize_image_prompt_text(_clean_text_field(item.get("body_proportions")))
+                cloth_txt = _sanitize_image_prompt_text(_clean_text_field(item.get("clothing_lock")))
+                color_txt = _sanitize_image_prompt_text(_clean_text_field(item.get("colors_lock")))
                 ref_prompt = (
                     f"{project.visual_style}, character reference sheet showing front view, side profile, "
                     f"and 3 expressive poses on clean neutral studio background. "
@@ -425,7 +434,7 @@ class ScenePromptAgent:
                 f"No text, no subtitles, no logos, no watermark."
             )
             video_prompt = (
-                f"Duration: 10 seconds (target scene window {sc.duration_seconds:.1f}s, {fmt_tag}). "
+                f"Duration: 10 seconds ({fmt_tag}). "
                 f"Single continuous 10-second animated shot with energetic beginning, playful mid-beat flourish, and clean ending hold. "
                 f"Camera (single smooth move): {angle}, {move}. "
                 f"Beat-synced action ({storyboard.bpm} BPM): {clean_action}. "
