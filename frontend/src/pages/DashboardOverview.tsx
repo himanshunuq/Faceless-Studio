@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Copy, Download, Eye, Film, FolderOpen, Image as ImageIcon, Loader2, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, Copy, Download, Eye, Film, FolderOpen, Image as ImageIcon, Loader2, Music, Pause, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { Agent1IntakeSection } from "../components/Agent1IntakeSection";
 import { VisualSupervisorPanel } from "../components/VisualSupervisorPanel";
@@ -24,6 +24,7 @@ interface DashboardOverviewProps {
   onOpenProject: (id: number) => void;
   onOpenSceneFolder: (id: number) => void;
   onNewProject: () => void;
+  onOpenMusicVideo?: () => void;
 }
 
 type AgentStepStatus = "completed" | "working" | "pending" | "error";
@@ -43,6 +44,7 @@ export function DashboardOverview({
   onOpenProject,
   onOpenSceneFolder,
   onNewProject,
+  onOpenMusicVideo,
 }: DashboardOverviewProps) {
   const [orchJob, setOrchJob] = useState<OrchestrationJob | null>(null);
   const [imageJob, setImageJob] = useState<BulkImageJob | null>(null);
@@ -455,6 +457,15 @@ export function DashboardOverview({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenMusicVideo && (
+            <button
+              onClick={onOpenMusicVideo}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#C6D4A7] bg-[#F3F6EC] px-4 py-2.5 text-sm font-semibold text-[#3B4E1C] shadow-sm transition hover:bg-[#E6EED4]"
+            >
+              <Music className="h-4 w-4 text-[#6B8E23]" />
+              Music Video Studio
+            </button>
+          )}
           <button
             onClick={() => setShowAutoPanel((v) => !v)}
             className="inline-flex items-center gap-2 rounded-xl border border-[#FACC15] bg-[#FEF9C3] px-4 py-2.5 text-sm font-semibold text-[#5C4800] shadow-sm transition hover:bg-[#FDE047]"

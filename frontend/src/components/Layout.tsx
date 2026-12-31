@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Lightbulb,
   Mic,
+  Music,
   Plus,
   Sparkles,
   Wand2,
@@ -25,6 +26,7 @@ export type NavSection =
   | "images"
   | "clips"
   | "voiceover"
+  | "music_video"
   | "timeline"
   | "review"
   | "exports";
@@ -49,6 +51,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: "images", label: "Image Library", icon: ImageIcon },
   { id: "clips", label: "Video Clips Library", icon: Film },
   { id: "voiceover", label: "Voiceover & Audio", icon: Mic },
+  { id: "music_video", label: "Music Video Studio", icon: Music, badge: "NEW" },
   { id: "timeline", label: "Video Assembly", icon: Clapperboard },
   { id: "review", label: "Final Review", icon: CheckCircle2 },
   { id: "exports", label: "Export History", icon: History },

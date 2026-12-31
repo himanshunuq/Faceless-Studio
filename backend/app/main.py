@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
 from app.models import BulkImageJob
+from app.music_video.router import router as music_video_router
 from app.routers import assets, browser_test, bulk_audio, bulk_images, bulk_videos, characters, exports, integrations, orchestrator, projects, review, scenes, script_intake, studio_ai, visual_supervisor
 from app.seed import seed_initial_data
 from app.services.audio_generation.audio_generation_manager import recover_interrupted_audio_jobs
@@ -64,6 +65,7 @@ app.include_router(bulk_videos.router)
 app.include_router(bulk_audio.router)
 app.include_router(script_intake.router)
 app.include_router(visual_supervisor.router)
+app.include_router(music_video_router)
 
 
 @app.get("/")
