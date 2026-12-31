@@ -149,24 +149,32 @@ def _estimate_bpm_and_beats_from_samples(
         beats = [round(t * beat_step, 3) for t in range(int(duration_seconds / beat_step))]
         return bpm, beats
 
-    # Onset flux (positive energy delta)
+    # Onset flux (positive energy delta), zero-mean normalized for unbiased autocorrelation
     onset = [0.0] + [max(0.0, env[i] - env[i - 1]) for i in range(1, len(env))]
+    mean_o = sum(onset) / len(onset)
+    onset_c = [v - mean_o for v in onset]
     env_rate = sr / hop  # ~20 Hz
 
-    min_lag = max(1, int(round(env_rate * 60.0 / 180.0)))  # 180 BPM
-    max_lag = min(len(onset) // 2, int(round(env_rate * 60.0 / 60.0)))  # 60 BPM
+    min_lag = max(1, int(round(env_rate * 60.0 / 175.0)))  # 175 BPM
+    max_lag = min(len(onset_c) // 2, int(round(env_rate * 60.0 / 80.0)))  # 80 BPM
 
     best_lag = int(round(env_rate * 60.0 / 120.0))
-    best_score = -1.0
+    best_score = -1e18
     if max_lag > min_lag:
         for lag in range(min_lag, max_lag + 1):
-            score = sum(onset[i] * onset[i - lag] for i in range(lag, len(onset)))
+            n_overlap = max(1, len(onset_c) - lag)
+            ac = sum(onset_c[i] * onset_c[i - lag] for i in range(lag, len(onset_c))) / n_overlap
+            cand_bpm = 60.0 * env_rate / lag
+            # Mild perceptual tempo prior around 120 BPM (same principle as librosa start_bpm=120)
+            log_dist = math.log2(cand_bpm / 120.0)
+            prior = math.exp(-0.5 * (log_dist / 0.5) ** 2)
+            score = ac * prior
             if score > best_score:
                 best_score = score
                 best_lag = lag
 
     bpm = round(60.0 * env_rate / max(1, best_lag), 1)
-    bpm = max(60.0, min(180.0, bpm))
+    bpm = max(80.0, min(175.0, bpm))
     beat_step = 60.0 / bpm
 
     # Align phase to strongest onset within the first beat period
