@@ -42,12 +42,25 @@ _BASE_NEGATIVE_PROMPT = (
 )
 
 
+_DISTINCT_CHOREO_ROTATION: tuple[str, ...] = (
+    "playful call-and-response duet: hero hops back shrugging apologetically with paws out while co-star taps foot and waves paw cheekily, then both laugh and swap spots",
+    "graceful mirror-image groove: co-star twirls in a smooth arc with fluttering festive ribbons while hero mirrors every arm wave in sync, ears bobbing on beat",
+    "energetic side-by-side bounce party: upbeat rhythmic knee-lifts and overhead paw claps, joyful hops kicking up colorful marigold petals and sparkling confetti",
+    "smooth gliding footwork toward center frame: playful side-slide step, dramatic freeze pose with bright grins, ending in a happy synchronized twirl and dual wave",
+    "circle-dance around glowing lanterns: lively alternating spins with tail swooshes, clapping pauses on the off-beat, cheerful head-tilts and wink",
+    "dynamic step-touch groove: rhythmic shoulder-shimmies facing each other, playful pretend-tug on festive scarf ends, synchronized joyful jump at the climax",
+    "breezy promenade strut: upbeat walking bounce side-by-side down the lane, spinning under fluttering paper flags, big expressive smiles to the camera",
+    "celebratory finale showcase: staggered alternating dance poses, rapid happy tail wags, playful high-five paw-bump, warm smiling bow under gentle golden confetti",
+)
+
+
 def _derive_lyric_body_movement(
     lyric_lines: list[str],
     section_type: SectionType,
     bpm: float,
+    scene_index: int = 0,
 ) -> str:
-    """Derive expressive anthropomorphic animal body movement synced to actual lyrics."""
+    """Derive expressive, DISTINCT anthropomorphic animal body movement synced to lyrics & beat."""
     joined = " ".join(lyric_lines or []).lower()
     moves: list[str] = []
     if any(k in joined for k in ("sorry", "सॉरी")):
@@ -69,15 +82,11 @@ def _derive_lyric_body_movement(
 
     if moves:
         return "; ".join(moves[:3]) + f" (synced to {bpm:.0f} BPM beat)"
-    if section_type == SectionType.CHORUS:
-        return f"high-energy synchronized animal dance, rhythmic tail wags, bouncing paw claps, joyful 360 spin ({bpm:.0f} BPM)"
     if section_type == SectionType.INTRO:
         return "dramatic playful entrance hop, ears perking up, cheeky wink and slow paw-wave"
-    if section_type == SectionType.INSTRUMENTAL:
-        return "energetic solo dance break, fast footwork, tail swooshes, twirling ribbons and confetti"
     if section_type == SectionType.OUTRO:
         return "warm smiling wave with both paws, joyful gentle bounce, slow golden confetti fall"
-    return f"bouncy rhythmic animal walk, expressive ear tilts, playful paw gestures matched to {bpm:.0f} BPM"
+    return _DISTINCT_CHOREO_ROTATION[scene_index % len(_DISTINCT_CHOREO_ROTATION)] + f" ({bpm:.0f} BPM)"
 
 
 _IP_SAFE_STYLE_REPLACEMENTS: tuple[tuple[str, str], ...] = (
@@ -369,7 +378,7 @@ class CreativeDirectorAgent:
         for idx, sk in enumerate(skeletons):
             ai = by_num.get(sk["scene_number"], {})
             stype = SectionType(sk["section_type"])
-            default_action = _derive_lyric_body_movement(sk["lyric_lines"], stype, analysis.bpm)
+            default_action = _derive_lyric_body_movement(sk["lyric_lines"], stype, analysis.bpm, scene_index=idx)
             default_env = env_cycle[idx % len(env_cycle)]
             default_vis = (
                 f"{characters.characters[0].name} and {characters.characters[-1].name} perform in a "
