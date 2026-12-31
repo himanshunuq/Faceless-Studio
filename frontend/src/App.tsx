@@ -8,6 +8,7 @@ import { AutoPipeline } from "./pages/AutoPipeline";
 import { DashboardOverview } from "./pages/DashboardOverview";
 import { ExportHistory } from "./pages/ExportHistory";
 import { FinalReview } from "./pages/FinalReview";
+import { MusicVideoStudio } from "./pages/MusicVideoStudio";
 import { ProjectWorkspace } from "./pages/ProjectWorkspace";
 import { ScriptEditor } from "./pages/ScriptEditor";
 import { StoryboardStudio } from "./pages/StoryboardStudio";
@@ -92,8 +93,11 @@ export function App() {
               setActiveNav("storyboard");
             }}
             onNewProject={() => setModalOpen(true)}
+            onOpenMusicVideo={() => setActiveNav("music_video")}
           />
         )}
+
+        {activeNav === "music_video" && <MusicVideoStudio />}
 
         {activeNav === "auto_pipeline" && (
           <AutoPipeline
