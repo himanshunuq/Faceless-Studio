@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Clock, Copy, Loader2, Music, Play, Plus, Save, Sparkles, Square, Upload } from "lucide-react";
+import { CheckCircle2, Clock, Copy, Download, Loader2, Music, Play, Plus, Save, Sparkles, Square, Upload } from "lucide-react";
 
 interface MusicSection {
   section_id: string;
@@ -726,7 +726,7 @@ export function MusicVideoStudio() {
                     4. Milestone 2 — Characters, Storyboard &amp; Scene Prompts
                   </h3>
                   <p className="text-xs text-[#66734B]">
-                    Original characters locked across every scene • Dynamic scene count matched to {analysis.duration_seconds.toFixed(1)}s MP3
+                    Original characters locked across every scene • Dynamic 10s Gemini clips matched to {analysis.duration_seconds.toFixed(1)}s MP3
                   </p>
                 </div>
                 <button
@@ -954,54 +954,82 @@ export function MusicVideoStudio() {
                     </select>
                   </div>
 
-                  <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                  <div className="max-h-[34rem] space-y-2.5 overflow-y-auto pr-1">
                     {clipJobs.map((cj: any) => {
                       const pr = m2Prompts?.prompts?.find((p: any) => p.scene_number === cj.scene_number);
                       const isRunning = clipBusyNum === cj.scene_number || cj.status === "running";
+                      const clipUrl = `/api/music-video/projects/${activeSlug}/clips/${cj.scene_number}/stream`;
                       return (
-                        <div key={cj.scene_number} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3 text-xs">
-                          <div className="min-w-0 flex-1">
-                            <div className="font-bold text-[#2C351B]">
-                              Scene #{cj.scene_number} •{" "}
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                  cj.status === "completed"
-                                    ? "bg-[#DCE9C4] text-[#3B4E1C]"
-                                    : cj.status === "failed"
-                                    ? "bg-rose-100 text-rose-700"
-                                    : isRunning
-                                    ? "bg-[#FEF9C3] text-[#5C4800]"
-                                    : "bg-white text-[#66734B]"
-                                }`}
-                              >
-                                {cj.status}
-                              </span>
+                        <div key={cj.scene_number} className="space-y-2 rounded-xl border border-[#E3EAD3] bg-[#FAFBF7] p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2 font-bold text-[#2C351B]">
+                                <span>Scene #{cj.scene_number}</span>
+                                <span className="rounded bg-[#EEF5DF] px-1.5 py-0.5 text-[10px] font-semibold text-[#3B4E1C]">
+                                  10s Gemini clip
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    cj.status === "completed"
+                                      ? "bg-[#DCE9C4] text-[#3B4E1C]"
+                                      : cj.status === "failed"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : isRunning
+                                      ? "bg-[#FEF9C3] text-[#5C4800]"
+                                      : "bg-white text-[#66734B]"
+                                  }`}
+                                >
+                                  {cj.status}
+                                </span>
+                              </div>
+                              {cj.error_message && (
+                                <p className="mt-0.5 text-[11px] text-rose-600">{cj.error_message}</p>
+                              )}
+                              {cj.output_file && (
+                                <p className="mt-0.5 font-mono text-[10px] text-[#3B4E1C]">
+                                  {cj.output_file} {cj.file_size_bytes ? `• ${(cj.file_size_bytes / 1024 / 1024).toFixed(2)} MB` : ""}
+                                </p>
+                              )}
                             </div>
-                            {cj.error_message && (
-                              <p className="mt-0.5 text-[11px] text-rose-600">{cj.error_message}</p>
-                            )}
-                            {cj.output_file && (
-                              <p className="mt-0.5 font-mono text-[10px] text-[#3B4E1C]">{cj.output_file}</p>
-                            )}
-                          </div>
-                          <div className="flex shrink-0 gap-1.5">
-                            {pr && (
+                            <div className="flex shrink-0 flex-wrap gap-1.5">
+                              {pr && (
+                                <button
+                                  onClick={() => copyText(`gem-${cj.scene_number}`, pr.video_prompt)}
+                                  className="rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3B4E1C]"
+                                >
+                                  {copiedKey === `gem-${cj.scene_number}` ? "Copied!" : "Copy Prompt"}
+                                </button>
+                              )}
+                              {cj.status === "completed" && cj.output_file && (
+                                <a
+                                  href={clipUrl}
+                                  download={`scene_${String(cj.scene_number).padStart(2, "0")}.mp4`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3B4E1C] hover:bg-[#EEF5DF]"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  Download
+                                </a>
+                              )}
                               <button
-                                onClick={() => copyText(`gem-${cj.scene_number}`, pr.video_prompt)}
-                                className="rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3B4E1C]"
+                                disabled={isRunning || clipBusyNum !== null}
+                                onClick={() => handleGenerateClip(cj.scene_number)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#6B8E23] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#5A781D] disabled:opacity-50"
                               >
-                                {copiedKey === `gem-${cj.scene_number}` ? "Copied!" : "Copy Prompt"}
+                                {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                {cj.status === "failed" ? "Retry" : cj.status === "completed" ? "Regenerate" : "Generate Clip"}
                               </button>
-                            )}
-                            <button
-                              disabled={isRunning || clipBusyNum !== null}
-                              onClick={() => handleGenerateClip(cj.scene_number)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#6B8E23] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#5A781D] disabled:opacity-50"
-                            >
-                              {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                              {cj.status === "failed" ? "Retry" : cj.status === "completed" ? "Regenerate" : "Generate Clip"}
-                            </button>
+                            </div>
                           </div>
+
+                          {cj.status === "completed" && cj.output_file && (
+                            <video
+                              controls
+                              playsInline
+                              preload="metadata"
+                              src={clipUrl}
+                              className="max-h-64 w-full rounded-lg border border-[#DCE5C8] bg-black"
+                            />
+                          )}
                         </div>
                       );
                     })}

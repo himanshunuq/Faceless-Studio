@@ -261,7 +261,7 @@ def get_milestone2_artifacts(project_slug: str) -> dict:
 
 
 @router.post("/projects/{project_slug}/generate-milestone2")
-async def generate_milestone2_artifacts(project_slug: str, max_clip_seconds: float = 8.0) -> dict:
+async def generate_milestone2_artifacts(project_slug: str, max_clip_seconds: float = 10.0) -> dict:
     """Run CharacterDesignerAgent -> CreativeDirectorAgent -> ScenePromptAgent."""
     meta = load_project_meta(project_slug)
     if meta is None:
@@ -402,6 +402,19 @@ def approve_project_highlight(project_slug: str, payload: HighlightApproveReques
 @router.get("/projects/{project_slug}/clips")
 def list_project_clip_jobs(project_slug: str) -> dict:
     return {"clips": [j.model_dump() for j in load_clip_jobs(project_slug)]}
+
+
+@router.get("/projects/{project_slug}/clips/{scene_number}/stream")
+def stream_project_clip(project_slug: str, scene_number: int):
+    """Stream or download a generated scene MP4 clip for inline UI preview."""
+    clip_path = get_project_dir(project_slug) / "clips" / f"scene_{scene_number:02d}.mp4"
+    if not clip_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Clip for scene #{scene_number} not found.")
+    return FileResponse(
+        path=str(clip_path),
+        media_type="video/mp4",
+        filename=clip_path.name,
+    )
 
 
 @router.post("/projects/{project_slug}/generate-clip/{scene_number}")

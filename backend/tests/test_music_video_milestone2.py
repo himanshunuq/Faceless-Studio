@@ -89,7 +89,7 @@ def test_milestone2_pipeline_end_to_end_fallback_and_persistence(monkeypatch, tm
     assert char_manifest.characters[0].name in first.image_prompt
     assert char_manifest.characters[0].clothing_lock in first.image_prompt
     assert "no text" in first.negative_prompt.lower()
-    assert "Duration:" in first.video_prompt
+    assert "Duration: 10 seconds" in first.video_prompt
 
     # Persistence round-trip
     save_character_manifest(char_manifest, root=tmp_path)

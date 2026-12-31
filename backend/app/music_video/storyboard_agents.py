@@ -186,13 +186,13 @@ class CharacterDesignerAgent:
 def _split_section_into_clip_windows(
     start_s: float,
     end_s: float,
-    max_clip_seconds: float = 8.0,
+    max_clip_seconds: float = 10.0,
 ) -> list[tuple[float, float]]:
-    """Split a musical section into natural AI-video clip windows (5–8s) matching real audio timing."""
+    """Split a musical section into Gemini-matched clip windows (default 10s) matching real audio timing."""
     dur = end_s - start_s
     if dur <= max_clip_seconds:
         return [(round(start_s, 2), round(end_s, 2))]
-    n_clips = max(2, int(round(dur / 6.5)))
+    n_clips = max(2, int(round(dur / max_clip_seconds)))
     step = dur / n_clips
     windows: list[tuple[float, float]] = []
     for i in range(n_clips):
@@ -213,7 +213,7 @@ class CreativeDirectorAgent:
         project: MusicProjectMeta,
         analysis: MusicAnalysis,
         characters: CharacterManifest,
-        max_clip_seconds: float = 8.0,
+        max_clip_seconds: float = 10.0,
     ) -> Storyboard:
         char_ids = [c.character_id for c in characters.characters]
         lyric_lines = _split_lyrics_lines(project.lyrics_raw)
@@ -425,7 +425,8 @@ class ScenePromptAgent:
                 f"No text, no subtitles, no logos, no watermark."
             )
             video_prompt = (
-                f"Duration: {sc.duration_seconds:.1f}s ({fmt_tag}). "
+                f"Duration: 10 seconds (target scene window {sc.duration_seconds:.1f}s, {fmt_tag}). "
+                f"Single continuous 10-second animated shot with energetic beginning, playful mid-beat flourish, and clean ending hold. "
                 f"Camera (single smooth move): {angle}, {move}. "
                 f"Beat-synced action ({storyboard.bpm} BPM): {clean_action}. "
                 f"Consistent characters: {char_str}. "
