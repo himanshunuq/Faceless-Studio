@@ -472,3 +472,38 @@ async def generate_scene_clip_gemini(
         save_project_meta(meta)
 
     return {"clip": job.model_dump(), "clips": [j.model_dump() for j in jobs]}
+
+
+@router.post("/projects/{project_slug}/download-clip/{scene_number}")
+async def download_existing_gemini_clip(
+    project_slug: str,
+    scene_number: int,
+    payload: GenerateClipRequest,
+) -> dict:
+    """Download the latest already-ready video from Gemini Web straight into this scene."""
+    pdir = get_project_dir(project_slug)
+    out_file = pdir / "clips" / f"scene_{scene_number:02d}.mp4"
+    jobs = load_clip_jobs(project_slug)
+    job = next((j for j in jobs if j.scene_number == scene_number), None)
+    if job is None:
+        job = ClipJobStatus(scene_number=scene_number, scene_id=f"scene_{scene_number:02d}")
+        jobs.append(job)
+
+    job.gemini_url = payload.gemini_url.strip() or DEFAULT_GEMINI_VIDEO_URL
+    res = await GeminiVideoClient().download_latest_clip(
+        output_file=out_file,
+        gemini_url=job.gemini_url,
+    )
+    job.status = res.status
+    job.output_file = f"clips/{out_file.name}" if res.status == "completed" else ""
+    job.file_size_bytes = res.file_size_bytes
+    job.error_message = res.error_message
+    job.updated_at = utc_now_iso()
+    save_clip_jobs(project_slug, jobs)
+
+    meta = load_project_meta(project_slug)
+    if meta and any(j.status == "completed" for j in jobs):
+        meta.milestone_status["milestone_3_video_providers"] = "completed"
+        save_project_meta(meta)
+
+    return {"clip": job.model_dump(), "clips": [j.model_dump() for j in jobs]}

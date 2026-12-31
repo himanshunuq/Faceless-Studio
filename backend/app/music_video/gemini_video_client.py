@@ -268,3 +268,104 @@ class GeminiVideoClient:
                     await session.playwright.stop()
             except Exception:
                 pass
+
+    async def download_latest_clip(
+        self,
+        *,
+        output_file: Path,
+        gemini_url: str = DEFAULT_GEMINI_VIDEO_URL,
+    ) -> GeminiVideoResult:
+        """Download the latest already-generated <video> from Gemini Web without regenerating."""
+        target_url = (gemini_url or "").strip() or DEFAULT_GEMINI_VIDEO_URL
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        mgr = BrowserManager()
+        session = await mgr.connect(fallback_to_profile=True)
+        page = None
+        owns_page = False
+        try:
+            page = next(
+                (p for p in session.context.pages if target_url.split("?")[0] in (p.url or "")),
+                None,
+            )
+            if page is None:
+                page = session.page if (session.page and not session.page.is_closed()) else await session.context.new_page()
+                owns_page = True
+                await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+                await asyncio.sleep(3.0)
+            else:
+                await page.bring_to_front()
+                await asyncio.sleep(0.5)
+
+            await self._wait_for_login(page, target_url=target_url)
+
+            # Strategy 1: Explicit Download button on the latest video card
+            dl_selectors = [
+                "button[aria-label*='Download video' i]",
+                "button[aria-label*='Download' i]",
+                "a[download]",
+            ]
+            for sel in dl_selectors:
+                loc = page.locator(sel).last
+                try:
+                    if await loc.count() > 0 and await loc.is_visible():
+                        async with page.expect_download(timeout=30000) as dl_info:
+                            await loc.click()
+                        dl = await dl_info.value
+                        await dl.save_as(str(output_file))
+                        raw = output_file.read_bytes()
+                        ok, _ = validate_video_bytes(raw)
+                        if ok:
+                            return GeminiVideoResult(
+                                status="completed",
+                                output_path=str(output_file),
+                                file_size_bytes=len(raw),
+                                gemini_url=target_url,
+                            )
+                except Exception as exc:
+                    logger.warning("Gemini download button '%s' failed: %s", sel, exc)
+
+            # Strategy 2: In-page fetch from the latest <video> element src
+            srcs = await self._list_video_srcs(page)
+            if not srcs:
+                return GeminiVideoResult(
+                    status="failed",
+                    gemini_url=target_url,
+                    error_message="No generated <video> found in the Gemini chat tab.",
+                )
+            raw_bytes, _ = await extract_video_bytes_in_page(page, srcs[-1])
+            ok, reason = validate_video_bytes(raw_bytes)
+            if not ok:
+                return GeminiVideoResult(
+                    status="failed",
+                    gemini_url=target_url,
+                    error_message=f"Latest Gemini video is not valid MP4: {reason}",
+                )
+            output_file.write_bytes(raw_bytes)
+            return GeminiVideoResult(
+                status="completed",
+                output_path=str(output_file),
+                file_size_bytes=len(raw_bytes),
+                gemini_url=target_url,
+            )
+        except Exception as exc:
+            return GeminiVideoResult(
+                status="failed",
+                gemini_url=target_url,
+                error_message=str(exc),
+            )
+        finally:
+            if owns_page and page is not None and not page.is_closed():
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+            if session.owns_browser and session.context:
+                try:
+                    await session.context.close()
+                except Exception:
+                    pass
+            try:
+                if session.playwright:
+                    await session.playwright.stop()
+            except Exception:
+                pass

@@ -381,6 +381,32 @@ export function MusicVideoStudio() {
     }
   }
 
+  async function handleDownloadLatestClip(sceneNumber: number) {
+    if (!activeSlug) return;
+    setClipBusyNum(sceneNumber);
+    setErrorMsg("");
+    setStatusMsg(`Downloading ready video from Gemini Web for Scene #${sceneNumber}...`);
+    try {
+      const res = await fetch(`/api/music-video/projects/${activeSlug}/download-clip/${sceneNumber}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_url: geminiUrl, aspect_ratio: geminiRatio, timeout_seconds: 0 }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setClipJobs(data.clips || []);
+      if (data.clip?.status === "completed") {
+        setStatusMsg(`Downloaded Scene #${sceneNumber} video (${(data.clip.file_size_bytes / 1024 / 1024).toFixed(2)} MB)!`);
+      } else {
+        setErrorMsg(`Scene #${sceneNumber} download failed: ${data.clip?.error_message || "Unknown error"}`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Download failed");
+    } finally {
+      setClipBusyNum(null);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Header */}
@@ -1010,6 +1036,14 @@ export function MusicVideoStudio() {
                                   Download
                                 </a>
                               )}
+                              <button
+                                disabled={isRunning || clipBusyNum !== null}
+                                onClick={() => handleDownloadLatestClip(cj.scene_number)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#C6D4A7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3B4E1C] hover:bg-[#EEF5DF] disabled:opacity-50"
+                              >
+                                <Download className="h-3 w-3" />
+                                Fetch Ready
+                              </button>
                               <button
                                 disabled={isRunning || clipBusyNum !== null}
                                 onClick={() => handleGenerateClip(cj.scene_number)}
