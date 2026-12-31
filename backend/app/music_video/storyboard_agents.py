@@ -35,11 +35,49 @@ from app.services.agents.prompt_library_skill import build_agent4_style_hint
 from app.services.providers.gemini_service import shared_gemini_service
 
 _BASE_NEGATIVE_PROMPT = (
-    "no text, no subtitles, no captions, no lyrics overlay, no watermark, no logo, "
-    "no copyrighted characters, no recognizable brand logos, no blurry faces, "
-    "no deformed hands, no extra limbs, no inconsistent clothing, no color drift, "
+    "no humans, no human faces, no people, no text, no subtitles, no captions, no lyrics overlay, "
+    "no watermark, no logo, no copyrighted characters, no recognizable brand logos, no blurry faces, "
+    "no deformed paws, no extra limbs, no inconsistent clothing, no color drift, "
     "no duplicate characters, no cropped heads, no low resolution"
 )
+
+
+def _derive_lyric_body_movement(
+    lyric_lines: list[str],
+    section_type: SectionType,
+    bpm: float,
+) -> str:
+    """Derive expressive anthropomorphic animal body movement synced to actual lyrics."""
+    joined = " ".join(lyric_lines or []).lower()
+    moves: list[str] = []
+    if any(k in joined for k in ("sorry", "सॉरी")):
+        moves.append("cute apologetic paw-press together, drooping ears popping back up, sheepish head-tilt and playful sorry bounce")
+    if any(k in joined for k in ("नैन", "कजरारी", "eye", "eyes", "बंबारी")):
+        moves.append("dramatic blink, mischievous ear twitch, playful glance over shoulder with sparkling eyes")
+    if any(k in joined for k in ("कमर", "लपकेला", "सवारी", "dance", "नाच")):
+        moves.append("rhythmic tail wag, bouncy hip sway, crisp synchronized paw-steps, joyful mid-shot spin")
+    if any(k in joined for k in ("जान", "दिल", "दीवाना", "diwana")):
+        moves.append("paw placed dramatically over chest, exaggerated comic swoon step, fast happy tail thump")
+    if any(k in joined for k in ("स्वीटी", "कोयल", "बोल", "sweet")):
+        moves.append("cheerful head-bob on beat, expressive lip-singing pose, rhythmic paw claps")
+    if any(k in joined for k in ("ना ना", "अँगुरी", "शरमा", "चबा")):
+        moves.append("cheeky side-to-side paw wave, coy shy head turn, playful little hop backward")
+    if any(k in joined for k in ("जादू", "चुम्बक", "खींच")):
+        moves.append("magnetic gliding slide-step toward co-star, swirling paw flourish, wide surprised grin")
+    if any(k in joined for k in ("कम हियर", "come here", "डियर")):
+        moves.append("beckoning paw wave, energetic leap into center frame, triumphant finale spin and dual wink")
+
+    if moves:
+        return "; ".join(moves[:3]) + f" (synced to {bpm:.0f} BPM beat)"
+    if section_type == SectionType.CHORUS:
+        return f"high-energy synchronized animal dance, rhythmic tail wags, bouncing paw claps, joyful 360 spin ({bpm:.0f} BPM)"
+    if section_type == SectionType.INTRO:
+        return "dramatic playful entrance hop, ears perking up, cheeky wink and slow paw-wave"
+    if section_type == SectionType.INSTRUMENTAL:
+        return "energetic solo dance break, fast footwork, tail swooshes, twirling ribbons and confetti"
+    if section_type == SectionType.OUTRO:
+        return "warm smiling wave with both paws, joyful gentle bounce, slow golden confetti fall"
+    return f"bouncy rhythmic animal walk, expressive ear tilts, playful paw gestures matched to {bpm:.0f} BPM"
 
 
 def _clean_text_field(val: object) -> str:
@@ -76,38 +114,38 @@ def _fallback_characters(project: MusicProjectMeta) -> list[CharacterDesign]:
     return [
         CharacterDesign(
             character_id="lead_hero",
-            name="Rohan",
-            role="Lead male dancer & playful singer",
-            visual_appearance="Original young South Asian 3D cartoon guy, warm golden-brown skin, spiky dark hair, big expressive eyes, charismatic grin",
-            facial_features="Warm expressive brown eyes, neat thick eyebrows, playful smile",
-            body_proportions="Stylized 3D animated proportions, athletic agile build, slightly oversized expressive head",
-            clothing_lock="Teal embroidered kurta jacket over white fitted t-shirt, dark indigo jogger jeans, bright yellow high-top sneakers",
-            colors_lock="Teal (#0F766E), crisp white, dark indigo, bright yellow accents",
-            personality_energy="Charming, upbeat, goofy-romantic dance energy",
+            name="Golu Fox",
+            role="Lead male anthropomorphic animal dancer & playful singer",
+            visual_appearance="Original cute anthropomorphic 3D cartoon orange-gold fox walking upright, fluffy white-tipped tail, perked expressive ears, big sparkling brown eyes, charming grin (NO human)",
+            facial_features="Warm expressive brown eyes, twitching playful fox ears, cute black button nose, charismatic smirk",
+            body_proportions="Stylized 3D animated bipedal animal proportions, agile dancer build, fluffy tail for expressive movement",
+            clothing_lock="Teal embroidered sleeveless festive jacket over crisp white tee, dark indigo jogger pants, bright yellow high-top sneakers",
+            colors_lock="warm orange-gold fur, teal #0F766E, crisp white, dark indigo, bright yellow accents",
+            personality_energy="Charming, upbeat, goofy-romantic animal dance energy",
             reference_image_prompt=(
-                f"{style}, character reference sheet showing front view, side profile, and 3 dance expressions "
-                "(laughing, winking, surprised) on clean neutral studio background. "
-                "Original young South Asian cartoon guy, spiky dark hair, teal embroidered kurta jacket, "
-                "white t-shirt, dark indigo jeans, yellow sneakers. "
+                f"{style}, character reference sheet showing front view, side profile, and 3 animal dance expressions "
+                "(laughing, apologetic oops-sorry pose with paws together, winking) on clean neutral studio background. "
+                "Original anthropomorphic 3D cartoon orange-gold fox (NOT human), fluffy white-tipped tail, "
+                "teal embroidered sleeveless festive jacket, white tee, dark indigo joggers, yellow sneakers. "
                 f"{_BASE_NEGATIVE_PROMPT}"
             ),
             reference_image_path="",
         ),
         CharacterDesign(
             character_id="lead_heroine",
-            name="Meera",
-            role="Lead female dancer & playful co-star",
-            visual_appearance="Original young South Asian 3D cartoon girl, warm medium skin, long wavy dark ponytail with a small marigold hairclip, bright expressive eyes",
-            facial_features="Sparkling dark eyes, subtle playful smirk, expressive eyebrows, tiny round bindi",
-            body_proportions="Stylized 3D animated proportions, graceful energetic dancer posture",
-            clothing_lock="Vibrant coral-pink Indo-western festive crop top with gold trim, flowy royal-blue pleated skirt, white juttis, gold hoop earrings",
-            colors_lock="Coral-pink (#EC4899), royal blue (#1D4ED8), warm gold accents",
-            personality_energy="Confident, witty, teasing smile, effortless dance moves",
+            name="Chinki Cat",
+            role="Lead female anthropomorphic animal dancer & playful co-star",
+            visual_appearance="Original cute anthropomorphic 3D cartoon cream-white Persian cat walking upright, fluffy curved tail, tiny marigold flower near left ear, big sparkling green-gold eyes (NO human)",
+            facial_features="Sparkling expressive eyes, dainty whiskers, cheeky teasing smile, cute pink nose, expressive perked ears",
+            body_proportions="Stylized 3D animated bipedal animal proportions, graceful energetic dancer posture, expressive tail",
+            clothing_lock="Vibrant coral-pink Indo-western festive crop top with gold trim, flowy royal-blue pleated skirt, white mini juttis, tiny gold hoop ear-cuff",
+            colors_lock="cream-white fur, coral-pink #EC4899, royal blue #1D4ED8, warm gold accents",
+            personality_energy="Confident, witty, teasing smile, graceful tail-swishing dance moves",
             reference_image_prompt=(
-                f"{style}, character reference sheet showing front view, side profile, and 3 dance expressions "
-                "(playful tease, laughing, dramatic oops sorry pose) on clean neutral studio background. "
-                "Original young South Asian cartoon girl, long wavy dark ponytail with marigold hairclip, "
-                "coral-pink Indo-western top with gold trim, royal-blue pleated skirt, gold hoops. "
+                f"{style}, character reference sheet showing front view, side profile, and 3 animal dance expressions "
+                "(playful tease, laughing, cheeky paw-wave) on clean neutral studio background. "
+                "Original anthropomorphic 3D cartoon cream-white cat (NOT human), fluffy tail, marigold flower by ear, "
+                "coral-pink Indo-western top with gold trim, royal-blue pleated skirt, gold hoop. "
                 f"{_BASE_NEGATIVE_PROMPT}"
             ),
             reference_image_path="",
@@ -116,7 +154,7 @@ def _fallback_characters(project: MusicProjectMeta) -> list[CharacterDesign]:
 
 
 class CharacterDesignerAgent:
-    """Agent 3 (Music Video): Designs consistent original 3D cartoon lead characters."""
+    """Agent 3 (Music Video): Designs consistent original 3D cartoon ANIMAL lead characters."""
 
     name = "mv_character_designer_agent"
 
@@ -127,15 +165,18 @@ class CharacterDesignerAgent:
         analysis: MusicAnalysis,
     ) -> CharacterManifest:
         prompt = (
-            "Design 2 original, non-copyrighted lead 3D cartoon characters for an upbeat music video.\n"
+            "Design 2 original, non-copyrighted lead 3D cartoon ANTHROPOMORPHIC ANIMAL characters "
+            "(walking upright, wearing festive outfits — e.g. fox, cat, bunny, puppy, panda, monkey, squirrel) "
+            "for an upbeat music video.\n"
             f"Song: {project.song_name}\n"
             f"Language: {project.language}\n"
             f"Visual Style: {project.visual_style}\n"
             f"Tempo: {analysis.bpm} BPM, Duration: {analysis.duration_seconds}s\n"
             f"Lyrics Snippet:\n{(project.lyrics_raw or '')[:800]}\n\n"
             "STRICT RULES:\n"
-            "- Original characters ONLY (no copyrighted names, logos, or game assets).\n"
-            "- Lock fixed clothing, colors, facial features, and body proportions so every scene matches.\n"
+            "- ANIMALS ONLY — strictly NO human characters!\n"
+            "- Original characters ONLY (no copyrighted names like Tom/Jerry/Mickey/Doraemon/Zootopia, no logos).\n"
+            "- Lock fixed fur colors, ears/tail, clothing, and body proportions so every scene matches.\n"
             "Return strict JSON with key 'characters' (array of 2 objects), each having: "
             "character_id, name, role, visual_appearance, facial_features, body_proportions, "
             "clothing_lock, colors_lock, personality_energy."
@@ -272,7 +313,8 @@ class CreativeDirectorAgent:
             f"{json.dumps(skeletons, ensure_ascii=False)[:4500]}\n\n"
             "STRICT RULES:\n"
             "- Keep exact scene_number, start_seconds, end_seconds, and NEVER alter lyric_lines.\n"
-            "- Match visual energy & dance choreography to section_type and energy.\n"
+            "- Characters are anthropomorphic 3D cartoon ANIMALS ONLY (NO humans!).\n"
+            "- Choreograph SPECIFIC animal body movements matching the lyrics (ear twitches, tail wags, paw-press 'sorry' poses, bouncy footwork, hip sways, hops, spins, expressive eyes).\n"
             "- Use original playful locations (festive street fair, colorful rooftop terrace, marigold courtyard, glowing night stage).\n"
             "Return strict JSON with keys:\n"
             "- mood_summary (string)\n"
@@ -308,17 +350,7 @@ class CreativeDirectorAgent:
         for idx, sk in enumerate(skeletons):
             ai = by_num.get(sk["scene_number"], {})
             stype = SectionType(sk["section_type"])
-            default_action = (
-                "High-energy synchronized footwork, joyful spins, and playful shoulder-shrug hook pose"
-                if stype == SectionType.CHORUS
-                else "Expressive hand gestures, playful teasing glances, and rhythmic bounce walk matching the beat"
-                if stype in (SectionType.VERSE, SectionType.PRE_CHORUS)
-                else "Dramatic entrance pose with subtle camera push-in on sparkling eyes"
-                if stype == SectionType.INTRO
-                else "Dynamic instrumental dance showcase with swirling ribbons and confetti"
-                if stype == SectionType.INSTRUMENTAL
-                else "Warm smiling farewell wave with slow confetti fall under golden lights"
-            )
+            default_action = _derive_lyric_body_movement(sk["lyric_lines"], stype, analysis.bpm)
             default_env = env_cycle[idx % len(env_cycle)]
             default_vis = (
                 f"{characters.characters[0].name} and {characters.characters[-1].name} perform in a "
@@ -440,7 +472,7 @@ class ScenePromptAgent:
                 f"Beat-synced action ({storyboard.bpm} BPM): {clean_action}. "
                 f"Consistent characters: {char_str}. "
                 f"Environment: {clean_env}. Lighting: {lighting}. "
-                f"Avoid: no text, no watermark, no outfit change, no extra limbs, no warped faces."
+                f"Avoid: no humans, no human faces, no text, no watermark, no outfit change, no extra limbs, no warped faces."
             )
 
             items.append(
