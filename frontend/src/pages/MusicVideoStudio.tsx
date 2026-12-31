@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock, Copy, Loader2, Music, Plus, Save, Sparkles, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, Clock, Copy, Loader2, Music, Play, Plus, Save, Sparkles, Square, Upload } from "lucide-react";
 
 interface MusicSection {
   section_id: string;
@@ -85,6 +85,9 @@ export function MusicVideoStudio() {
   const [geminiRatio, setGeminiRatio] = useState<string>("9:16");
   const [clipJobs, setClipJobs] = useState<any[]>([]);
   const [clipBusyNum, setClipBusyNum] = useState<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const [currentAudioTime, setCurrentAudioTime] = useState(0);
 
   const loadProjects = useCallback(async () => {
     const res = await fetch("/api/music-video/projects");
@@ -287,6 +290,23 @@ export function MusicVideoStudio() {
     }
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(""), 2000);
+  }
+
+  function handlePlayPreview(startSec: number = hlStart, endSec: number = hlEnd) {
+    const el = audioRef.current;
+    if (!el) return;
+    if (isPlayingPreview) {
+      el.pause();
+      setIsPlayingPreview(false);
+      return;
+    }
+    const safeStart = Math.max(0, Number(startSec) || 0);
+    const safeEnd = Math.max(safeStart + 0.5, Number(endSec) || safeStart + 10);
+    el.dataset.stopAt = String(safeEnd);
+    el.currentTime = safeStart;
+    el.play()
+      .then(() => setIsPlayingPreview(true))
+      .catch(() => setErrorMsg("Could not start audio playback. Click the audio bar play button directly."));
   }
 
   async function handleSuggestHighlight() {
@@ -867,6 +887,13 @@ export function MusicVideoStudio() {
                       />
                     </label>
                     <button
+                      onClick={() => handlePlayPreview(hlStart, hlEnd)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#6B8E23] bg-white px-4 py-2 text-xs font-semibold text-[#3B4E1C] hover:bg-[#EEF5DF]"
+                    >
+                      {isPlayingPreview ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                      {isPlayingPreview ? `Stop (${currentAudioTime.toFixed(1)}s)` : `Play ${hlStart}s–${hlEnd}s`}
+                    </button>
+                    <button
                       onClick={handleApproveHighlight}
                       disabled={busy}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#6B8E23] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5A781D] disabled:opacity-50"
@@ -878,6 +905,32 @@ export function MusicVideoStudio() {
                       Selected: {(hlEnd - hlStart).toFixed(1)}s {highlight.approved ? "✓ Approved" : "(Pending Approval)"}
                     </span>
                   </div>
+
+                  {activeProject?.audio_file && (
+                    <div className="pt-1">
+                      <audio
+                        ref={audioRef}
+                        controls
+                        preload="metadata"
+                        src={`/api/music-video/projects/${activeSlug}/audio-stream`}
+                        onTimeUpdate={(e) => {
+                          const el = e.currentTarget;
+                          setCurrentAudioTime(el.currentTime);
+                          const stopAt = Number(el.dataset.stopAt || 0);
+                          if (isPlayingPreview && stopAt > 0 && el.currentTime >= stopAt) {
+                            el.pause();
+                            setIsPlayingPreview(false);
+                          }
+                        }}
+                        onPause={() => setIsPlayingPreview(false)}
+                        onEnded={() => setIsPlayingPreview(false)}
+                        className="h-9 w-full"
+                      />
+                      <p className="mt-1 text-[10px] text-[#66734B]">
+                        Listen to the selected {hlStart}s–{hlEnd}s range (auto-stops at end) before clicking Approve.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
 

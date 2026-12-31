@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.music_video.audio_analyzer import (
     AudioAnalysisError,
@@ -105,6 +106,31 @@ def create_music_project(payload: MusicProjectCreate) -> MusicProjectMeta:
     )
     save_project_meta(meta)
     return meta
+
+
+@router.get("/projects/{project_slug}/audio-stream")
+def stream_project_audio(project_slug: str):
+    """Stream the project's real uploaded song so the user can preview highlights before approval."""
+    meta = load_project_meta(project_slug)
+    if meta is None or not meta.audio_file:
+        raise HTTPException(status_code=404, detail="Audio file not found for this project.")
+    audio_path = get_project_dir(project_slug) / meta.audio_file
+    if not audio_path.is_file():
+        raise HTTPException(status_code=404, detail="Audio file missing on disk.")
+    ext = audio_path.suffix.lower()
+    mime_map = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".aac": "audio/aac",
+        ".ogg": "audio/ogg",
+        ".flac": "audio/flac",
+    }
+    return FileResponse(
+        path=str(audio_path),
+        media_type=mime_map.get(ext, "audio/mpeg"),
+        filename=audio_path.name,
+    )
 
 
 @router.get("/projects/{project_slug}")
