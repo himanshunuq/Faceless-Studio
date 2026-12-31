@@ -134,7 +134,7 @@ class GeminiVideoClient:
         output_file: Path,
         aspect_ratio: str = "9:16",
         gemini_url: str = DEFAULT_GEMINI_VIDEO_URL,
-        timeout_seconds: int = 240,
+        timeout_seconds: int | None = 0,
     ) -> GeminiVideoResult:
         target_url = (gemini_url or "").strip() or DEFAULT_GEMINI_VIDEO_URL
         output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -179,11 +179,18 @@ class GeminiVideoClient:
             await asyncio.sleep(0.4)
             await page.keyboard.press("Enter")
 
-            # Poll for a new generated <video> element
-            deadline = asyncio.get_event_loop().time() + timeout_seconds
+            # Poll until a new generated <video> element appears (timeout_seconds <= 0 waits until ready)
+            wait_forever = timeout_seconds is None or timeout_seconds <= 0
+            deadline = None if wait_forever else (asyncio.get_event_loop().time() + timeout_seconds)
             new_src = ""
             await asyncio.sleep(8.0)
-            while asyncio.get_event_loop().time() < deadline:
+            while wait_forever or asyncio.get_event_loop().time() < deadline:
+                if page.is_closed():
+                    return GeminiVideoResult(
+                        status="failed",
+                        gemini_url=target_url,
+                        error_message="Gemini browser tab was closed before video finished generating.",
+                    )
                 body_low = ""
                 try:
                     body_low = (await page.evaluate("() => (document.body.innerText || '').toLowerCase()"))[-1500:]

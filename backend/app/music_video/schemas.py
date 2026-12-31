@@ -268,4 +268,4 @@ class ClipJobStatus(BaseModel):
 class GenerateClipRequest(BaseModel):
     gemini_url: str = "https://gemini.google.com/app/b809583424f40c34"
     aspect_ratio: str = "9:16"
-    timeout_seconds: int = 240
+    timeout_seconds: int = 0  # 0 = wait until video is ready (no timeout)

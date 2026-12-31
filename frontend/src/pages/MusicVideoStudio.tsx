@@ -364,7 +364,7 @@ export function MusicVideoStudio() {
       const res = await fetch(`/api/music-video/projects/${activeSlug}/generate-clip/${sceneNumber}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gemini_url: geminiUrl, aspect_ratio: geminiRatio, timeout_seconds: 240 }),
+        body: JSON.stringify({ gemini_url: geminiUrl, aspect_ratio: geminiRatio, timeout_seconds: 0 }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
