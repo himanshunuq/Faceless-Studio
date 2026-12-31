@@ -206,19 +206,25 @@ class GeminiVideoClient:
                     for tok in (
                         "quota",
                         "limit reached",
+                        "tool call limit",
+                        "unable to generate that video",
                         "couldn't create",
                         "can't generate video",
                         "third-party content providers",
                         "interests of third-party",
                     )
                 ):
+                    if "tool call limit" in body_low or "unable to generate that video" in body_low:
+                        msg = "Gemini hit a temporary tool-call limit for this turn. Wait ~15–30s and click Retry (or open a fresh Gemini chat URL)."
+                    else:
+                        msg = (
+                            "Gemini refused due to third-party content/IP filter or quota limit. "
+                            "Regenerate with original IP-safe animal characters and retry."
+                        )
                     return GeminiVideoResult(
                         status="failed",
                         gemini_url=target_url,
-                        error_message=(
-                            "Gemini refused due to third-party content/IP filter or quota limit. "
-                            "Regenerate with original IP-safe animal characters and retry."
-                        ),
+                        error_message=msg,
                     )
                 cur_srcs = await self._list_video_srcs(page)
                 added = [s for s in cur_srcs if s not in before_srcs]
