@@ -153,6 +153,11 @@ class GeminiVideoClient:
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                 await asyncio.sleep(2.5)
             else:
+                if session.page and session.page != page and not session.page.is_closed():
+                    try:
+                        await session.page.close()
+                    except Exception:
+                        pass
                 await page.bring_to_front()
                 await asyncio.sleep(0.5)
 
@@ -293,59 +298,66 @@ class GeminiVideoClient:
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                 await asyncio.sleep(3.0)
             else:
+                if session.page and session.page != page and not session.page.is_closed():
+                    try:
+                        await session.page.close()
+                    except Exception:
+                        pass
                 await page.bring_to_front()
                 await asyncio.sleep(0.5)
 
             await self._wait_for_login(page, target_url=target_url)
 
-            # Strategy 1: Explicit Download button on the latest video card
-            dl_selectors = [
-                "button[aria-label*='Download video' i]",
-                "button[aria-label*='Download' i]",
-                "a[download]",
-            ]
-            for sel in dl_selectors:
-                loc = page.locator(sel).last
-                try:
-                    if await loc.count() > 0 and await loc.is_visible():
-                        async with page.expect_download(timeout=30000) as dl_info:
-                            await loc.click()
-                        dl = await dl_info.value
-                        await dl.save_as(str(output_file))
-                        raw = output_file.read_bytes()
-                        ok, _ = validate_video_bytes(raw)
-                        if ok:
-                            return GeminiVideoResult(
-                                status="completed",
-                                output_path=str(output_file),
-                                file_size_bytes=len(raw),
-                                gemini_url=target_url,
-                            )
-                except Exception as exc:
-                    logger.warning("Gemini download button '%s' failed: %s", sel, exc)
-
-            # Strategy 2: In-page fetch from the latest <video> element src
+            # Strategy 1 (fastest, ZERO scrolling): Extract latest <video> src directly via in-page JS
             srcs = await self._list_video_srcs(page)
-            if not srcs:
-                return GeminiVideoResult(
-                    status="failed",
-                    gemini_url=target_url,
-                    error_message="No generated <video> found in the Gemini chat tab.",
-                )
-            raw_bytes, _ = await extract_video_bytes_in_page(page, srcs[-1])
-            ok, reason = validate_video_bytes(raw_bytes)
-            if not ok:
-                return GeminiVideoResult(
-                    status="failed",
-                    gemini_url=target_url,
-                    error_message=f"Latest Gemini video is not valid MP4: {reason}",
-                )
-            output_file.write_bytes(raw_bytes)
+            if srcs:
+                try:
+                    raw_bytes, _ = await extract_video_bytes_in_page(page, srcs[-1])
+                    ok, _ = validate_video_bytes(raw_bytes)
+                    if ok:
+                        output_file.write_bytes(raw_bytes)
+                        return GeminiVideoResult(
+                            status="completed",
+                            output_path=str(output_file),
+                            file_size_bytes=len(raw_bytes),
+                            gemini_url=target_url,
+                        )
+                except Exception as exc:
+                    logger.warning("Direct Gemini <video> src extraction failed: %s", exc)
+
+            # Strategy 2: Hover the latest video container ONCE and click its Download button
+            try:
+                last_vid = page.locator("video").last
+                if await last_vid.count() > 0:
+                    await last_vid.scroll_into_view_if_needed(timeout=5000)
+                    await last_vid.hover(timeout=5000)
+                    await asyncio.sleep(0.5)
+            except Exception:
+                pass
+
+            dl_loc = page.locator("button[aria-label*='Download video' i], button[aria-label*='Download' i]").last
+            if await dl_loc.count() > 0:
+                try:
+                    async with page.expect_download(timeout=20000) as dl_info:
+                        await dl_loc.click(timeout=5000, force=True)
+                    dl = await dl_info.value
+                    await dl.save_as(str(output_file))
+                    raw = output_file.read_bytes()
+                    ok, _ = validate_video_bytes(raw)
+                    if ok:
+                        return GeminiVideoResult(
+                            status="completed",
+                            output_path=str(output_file),
+                            file_size_bytes=len(raw),
+                            gemini_url=target_url,
+                        )
+                except Exception as exc:
+                    logger.warning("Gemini hover+download click failed: %s", exc)
+
             return GeminiVideoResult(
-                status="completed",
-                output_path=str(output_file),
-                file_size_bytes=len(raw_bytes),
+                status="failed",
                 gemini_url=target_url,
+                error_message="Could not extract the latest generated video from Gemini. Make sure the video finished loading.",
             )
         except Exception as exc:
             return GeminiVideoResult(
